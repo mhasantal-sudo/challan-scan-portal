@@ -1,0 +1,299 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all unspecified paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['ownerId', 'officeTitle', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'officeTitle',
+          'officeSubtitle',
+          'spreadsheetId',
+          'challanTabName',
+          'gasWebAppUrl',
+          'syncMethod',
+          'recordCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.officeTitle is string
+        && data.officeTitle.size() >= 1
+        && data.officeTitle.size() <= 200
+        && isOptStr(data, 'officeSubtitle', 200)
+        && isOptStr(data, 'spreadsheetId', 128)
+        && isOptStr(data, 'challanTabName', 100)
+        && isOptStr(data, 'gasWebAppUrl', 500)
+        && (!('syncMethod' in data) || (data.syncMethod in ['oauth', 'apps_script', 'both']))
+        && (!('recordCount' in data) || (data.recordCount is number && data.recordCount >= 0 && data.recordCount <= 1000000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChallan(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'recordId',
+          'serialNo',
+          'challanCategory',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'recordId',
+          'serialNo',
+          'challanCategory',
+          'status',
+          'createdAt',
+          'updatedAt',
+          'id',
+          'date',
+          'department',
+          'taxDepartment',
+          'unionName',
+          'dealerName',
+          'dealerId',
+          'dealerAllocationId',
+          'sourceMemo',
+          'dcMemo',
+          'toOrganization',
+          'submittedThrough',
+          'submittedOnBehalfOf',
+          'challanNo',
+          'description',
+          'quantity',
+          'rate',
+          'amount',
+          'challanDate',
+          'incomeTaxChallanNo',
+          'incomeTaxDate',
+          'incomeTaxAmount',
+          'vatChallanNo',
+          'vatDate',
+          'vatAmount',
+          'licenseNo',
+          'expectedAmount',
+          'expectedTaxAmount',
+          'new37Code',
+          'taxCode',
+          'vatCode',
+          'licenseActionType',
+          'doNo',
+          'doIssueDate',
+          'comment',
+          'taxComment',
+          'taxExtra',
+          'pdfUrl',
+          'entryTime'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.recordId is string
+        && data.recordId.size() >= 1
+        && data.recordId.size() <= 200
+        && data.serialNo is number
+        && data.serialNo >= 0
+        && data.serialNo <= 1000000
+        && data.challanCategory is string
+        && data.challanCategory.size() >= 1
+        && data.challanCategory.size() <= 120
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isOptStr(data, 'id', 120)
+        && isOptStr(data, 'date', 40)
+        && isOptStr(data, 'department', 200)
+        && isOptStr(data, 'taxDepartment', 200)
+        && isOptStr(data, 'unionName', 150)
+        && isOptStr(data, 'dealerName', 200)
+        && isOptStr(data, 'dealerId', 128)
+        && isOptStr(data, 'dealerAllocationId', 128)
+        && isOptStr(data, 'sourceMemo', 120)
+        && isOptStr(data, 'dcMemo', 120)
+        && isOptStr(data, 'toOrganization', 200)
+        && isOptStr(data, 'submittedThrough', 200)
+        && isOptStr(data, 'submittedOnBehalfOf', 200)
+        && isOptStr(data, 'challanNo', 32)
+        && isOptStr(data, 'description', 1000)
+        && isOptStr(data, 'quantity', 40)
+        && isOptStr(data, 'rate', 40)
+        && isOptStr(data, 'amount', 40)
+        && isOptStr(data, 'challanDate', 40)
+        && isOptStr(data, 'incomeTaxChallanNo', 32)
+        && isOptStr(data, 'incomeTaxDate', 40)
+        && isOptStr(data, 'incomeTaxAmount', 40)
+        && isOptStr(data, 'vatChallanNo', 32)
+        && isOptStr(data, 'vatDate', 40)
+        && isOptStr(data, 'vatAmount', 40)
+        && isOptStr(data, 'licenseNo', 120)
+        && isOptStr(data, 'expectedAmount', 40)
+        && isOptStr(data, 'expectedTaxAmount', 40)
+        && isOptStr(data, 'new37Code', 60)
+        && isOptStr(data, 'taxCode', 60)
+        && isOptStr(data, 'vatCode', 60)
+        && isOptStr(data, 'licenseActionType', 40)
+        && isOptStr(data, 'doNo', 80)
+        && isOptStr(data, 'doIssueDate', 40)
+        && isOptStr(data, 'comment', 1000)
+        && isOptStr(data, 'taxComment', 1000)
+        && isOptStr(data, 'taxExtra', 400)
+        && isOptStr(data, 'pdfUrl', 600)
+        && isOptStr(data, 'entryTime', 64);
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwner(userId);
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'officeTitle',
+          'officeSubtitle',
+          'spreadsheetId',
+          'challanTabName',
+          'gasWebAppUrl',
+          'syncMethod',
+          'recordCount',
+          'updatedAt'
+        ])
+        && isOwner(userId);
+      allow delete: if false;
+
+      match /challans/{challanId} {
+        allow get: if isVerified()
+          && isValidId(userId)
+          && isValidId(challanId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+        allow list: if isVerified()
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(challanId)
+          && isValidChallan(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(challanId)
+          && isValidChallan(incoming())
+          && existing().status != 'archived'
+          && incoming().ownerId == existing().ownerId
+          && incoming().recordId == existing().recordId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'serialNo',
+            'challanCategory',
+            'status',
+            'updatedAt',
+            'id',
+            'date',
+            'department',
+            'taxDepartment',
+            'unionName',
+            'dealerName',
+            'dealerId',
+            'dealerAllocationId',
+            'sourceMemo',
+            'dcMemo',
+            'toOrganization',
+            'submittedThrough',
+            'submittedOnBehalfOf',
+            'challanNo',
+            'description',
+            'quantity',
+            'rate',
+            'amount',
+            'challanDate',
+            'incomeTaxChallanNo',
+            'incomeTaxDate',
+            'incomeTaxAmount',
+            'vatChallanNo',
+            'vatDate',
+            'vatAmount',
+            'licenseNo',
+            'expectedAmount',
+            'expectedTaxAmount',
+            'new37Code',
+            'taxCode',
+            'vatCode',
+            'licenseActionType',
+            'doNo',
+            'doIssueDate',
+            'comment',
+            'taxComment',
+            'taxExtra',
+            'pdfUrl',
+            'entryTime'
+          ])
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(challanId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

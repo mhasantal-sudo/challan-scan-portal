@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Per-user workspace settings and cloud backup snapshot metadata for the Challan Portal.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "officeTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "officeSubtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "challanTabName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "gasWebAppUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "syncMethod": {
+          "type": "string",
+          "enum": ["oauth", "apps_script", "both"]
+        },
+        "recordCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "officeTitle", "createdAt", "updatedAt"]
+    },
+    "ChallanDocument": {
+      "title": "ChallanDocument",
+      "description": "Cloud backup of a single challan record belonging to an authenticated workspace owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "serialNo": {
+          "type": "number"
+        },
+        "challanCategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"]
+        },
+        "id": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 40 },
+        "department": { "type": "string", "maxLength": 200 },
+        "taxDepartment": { "type": "string", "maxLength": 200 },
+        "unionName": { "type": "string", "maxLength": 150 },
+        "dealerName": { "type": "string", "maxLength": 200 },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "dealerAllocationId": { "type": "string", "maxLength": 128 },
+        "sourceMemo": { "type": "string", "maxLength": 120 },
+        "dcMemo": { "type": "string", "maxLength": 120 },
+        "toOrganization": { "type": "string", "maxLength": 200 },
+        "submittedThrough": { "type": "string", "maxLength": 200 },
+        "submittedOnBehalfOf": { "type": "string", "maxLength": 200 },
+        "challanNo": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "quantity": { "type": "string", "maxLength": 40 },
+        "rate": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "string", "maxLength": 40 },
+        "challanDate": { "type": "string", "maxLength": 40 },
+        "incomeTaxChallanNo": { "type": "string", "maxLength": 32 },
+        "incomeTaxDate": { "type": "string", "maxLength": 40 },
+        "incomeTaxAmount": { "type": "string", "maxLength": 40 },
+        "vatChallanNo": { "type": "string", "maxLength": 32 },
+        "vatDate": { "type": "string", "maxLength": 40 },
+        "vatAmount": { "type": "string", "maxLength": 40 },
+        "licenseNo": { "type": "string", "maxLength": 120 },
+        "expectedAmount": { "type": "string", "maxLength": 40 },
+        "expectedTaxAmount": { "type": "string", "maxLength": 40 },
+        "new37Code": { "type": "string", "maxLength": 60 },
+        "taxCode": { "type": "string", "maxLength": 60 },
+        "vatCode": { "type": "string", "maxLength": 60 },
+        "licenseActionType": { "type": "string", "maxLength": 40 },
+        "doNo": { "type": "string", "maxLength": 80 },
+        "doIssueDate": { "type": "string", "maxLength": 40 },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "taxComment": { "type": "string", "maxLength": 1000 },
+        "taxExtra": { "type": "string", "maxLength": 400 },
+        "pdfUrl": { "type": "string", "maxLength": 600 },
+        "entryTime": { "type": "string", "maxLength": 64 },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "recordId",
+        "serialNo",
+        "challanCategory",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Authenticated user workspace document containing synced configuration metadata."
+    },
+    "/users/{userId}/challans/{challanId}": {
+      "schema": { "$ref": "#/entities/ChallanDocument" },
+      "description": "Challan records owned exclusively by the authenticated workspace user."
+    }
+  }
+}
