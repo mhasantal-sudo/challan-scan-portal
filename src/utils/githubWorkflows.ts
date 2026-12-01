@@ -93,18 +93,37 @@ jobs:
         env:
           CI: 'true'
         run: |
-          npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share
+          npm install --legacy-peer-deps @capacitor/core@^7.6.0 @capacitor/cli@^7.6.0 @capacitor/android@^7.6.0 @capacitor/filesystem@^7.1.0 @capacitor/share@^7.0.4
           if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
-            npx cap init "Challan Scan" "com.foodoffice.challanscan" --web-dir=dist
+            node <<'CAP_CFG_EOF'
+          const fs = require('fs');
+          fs.writeFileSync(
+            'capacitor.config.json',
+            JSON.stringify({ appId: 'com.foodoffice.challanscan', appName: 'Challan Scan', webDir: 'dist' }, null, 2)
+          );
+          CAP_CFG_EOF
           fi
           if [ ! -d android ]; then
             npx cap add android
           fi
           npx cap sync android
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\\n    <application|' "$MANIFEST"
-          fi
+          node <<'MANIFEST_EOF'
+          const fs = require('fs');
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          if (fs.existsSync(manifestPath)) {
+            let xml = fs.readFileSync(manifestPath, 'utf8');
+            if (!xml.includes('android.permission.CAMERA')) {
+              const perms = [
+                '<uses-permission android:name="android.permission.CAMERA" />',
+                '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+                '',
+                '    <application'
+              ].join('\\n');
+              xml = xml.replace('<application', perms);
+              fs.writeFileSync(manifestPath, xml, 'utf8');
+            }
+          }
+          MANIFEST_EOF
           MAIN_ACT="android/app/src/main/java/com/foodoffice/challanscan/MainActivity.java"
           mkdir -p "$(dirname "$MAIN_ACT")"
           cat <<'EOF' > "$MAIN_ACT"
@@ -321,7 +340,7 @@ jobs:
           EOF
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

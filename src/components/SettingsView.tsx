@@ -396,6 +396,7 @@ export function SettingsView({
       name: string;
       status: string;
       conclusion: string | null;
+      failedStep?: string;
       htmlUrl: string;
       createdAt: string;
       branch: string;
@@ -1178,6 +1179,7 @@ export function SettingsView({
           name: string;
           status: string;
           conclusion: string | null;
+          failedStep?: string;
           htmlUrl: string;
           createdAt: string;
           branch: string;
@@ -4468,6 +4470,11 @@ export function SettingsView({
                           </div>
                           <div className="text-[11px] text-slate-500">
                             ব্রাঞ্চ: {run.branch}
+                            {run.failedStep && (
+                              <span className="ml-2 font-semibold text-red-700">
+                                · ব্যর্থ ধাপ: {run.failedStep}
+                              </span>
+                            )}
                           </div>
                         </div>
 

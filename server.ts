@@ -5935,6 +5935,7 @@ async function startServer() {
               name: string;
               sizeInBytes: number;
             }> = [];
+            let failedStep = '';
             if (run.status === 'completed' && run.conclusion === 'success') {
               const artRes = await githubApiRequest<{
                 artifacts?: Array<{
@@ -5950,12 +5951,41 @@ async function startServer() {
                   sizeInBytes: a.size_in_bytes,
                 }));
               }
+            } else if (
+              run.status === 'completed' &&
+              run.conclusion &&
+              run.conclusion !== 'success'
+            ) {
+              const jobsRes = await githubApiRequest<{
+                jobs?: Array<{
+                  name: string;
+                  conclusion: string | null;
+                  steps?: Array<{
+                    name: string;
+                    conclusion: string | null;
+                  }>;
+                }>;
+              }>(`/repos/${owner}/${repo}/actions/runs/${run.id}/jobs`, token);
+              if (jobsRes.ok && Array.isArray(jobsRes.data.jobs)) {
+                const failedJob = jobsRes.data.jobs.find(
+                  (j) => j.conclusion && j.conclusion !== 'success'
+                );
+                const badStep = failedJob?.steps?.find(
+                  (s) => s.conclusion && s.conclusion !== 'success' && s.conclusion !== 'skipped'
+                );
+                if (badStep?.name) {
+                  failedStep = badStep.name;
+                } else if (failedJob?.name) {
+                  failedStep = failedJob.name;
+                }
+              }
             }
             return {
               id: run.id,
               name: run.name,
               status: run.status,
               conclusion: run.conclusion,
+              failedStep,
               htmlUrl: run.html_url,
               createdAt: run.created_at,
               updatedAt: run.updated_at,
