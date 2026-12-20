@@ -5882,6 +5882,7 @@ async function startServer() {
           newCommitRes.data.html_url ||
           `${repoUrl}/commit/${newCommitRes.data.sha}`,
         message: `সফলভাবে ${filesToPush.length}টি ফাইল "${owner}/${repo}" (${branch})-এ পুশ হয়েছে।`,
+        buildTriggered: false,
       });
     } catch (err) {
       res.status(400).json({
@@ -5891,6 +5892,394 @@ async function startServer() {
       });
     }
   });
+
+  function sanitizeApkServerUrl(raw: unknown): string {
+    const val = String(raw || '').trim().replace(/\/+$/, '');
+    if (!val) return '';
+    let parsed: URL;
+    try {
+      parsed = new URL(val);
+    } catch {
+      throw new Error('সঠিক APK সার্ভার URL দিন (যেমন: https://example.com) অথবা খালি রাখুন।');
+    }
+    if (
+      parsed.protocol !== 'https:' &&
+      !(parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'))
+    ) {
+      throw new Error('APK সার্ভার URL অবশ্যই https:// দিয়ে শুরু হতে হবে।');
+    }
+    return parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, ''));
+  }
+
+  async function syncGithubAppUrlVariable(
+    repoApiBase: string,
+    token: string,
+    apkServerUrl: string
+  ): Promise<void> {
+    const varPath = `${repoApiBase}/actions/variables/APP_URL`;
+    if (!apkServerUrl) {
+      // Clear APP_URL so offline/local APK mode stays clean
+      await githubApiRequest(varPath, token, { method: 'DELETE' });
+      return;
+    }
+    const patchRes = await githubApiRequest(varPath, token, {
+      method: 'PATCH',
+      body: { name: 'APP_URL', value: apkServerUrl },
+    });
+    if (patchRes.status === 404) {
+      await githubApiRequest(`${repoApiBase}/actions/variables`, token, {
+        method: 'POST',
+        body: { name: 'APP_URL', value: apkServerUrl },
+      });
+    }
+  }
+
+  app.post(
+    '/api/github/trigger-build',
+    requirePermission('settings'),
+    async (req, res) => {
+      try {
+        const token = validateGithubToken(req.body?.token);
+        const branch = String(req.body?.branch || 'main').trim() || 'main';
+        if (
+          !SAFE_GH_BRANCH_RE.test(branch) ||
+          branch.includes('..') ||
+          branch.startsWith('/') ||
+          branch.endsWith('/')
+        ) {
+          throw new Error('সঠিক Branch নাম দিন (যেমন: main)।');
+        }
+        const apkServerUrl = sanitizeApkServerUrl(req.body?.apkServerUrl);
+
+        const userRes = await githubApiRequest<{ login?: string; message?: string }>(
+          '/user',
+          token
+        );
+        if (!userRes.ok || !userRes.data?.login) {
+          res.status(401).json({
+            success: false,
+            message: formatGithubErrorMessage(
+              userRes.status,
+              userRes.data?.message || 'GitHub টোকেন যাচাই ব্যর্থ হয়েছে।',
+              true
+            ),
+          });
+          return;
+        }
+
+        const { owner, repo } = parseGithubRepoInput(
+          req.body?.repo,
+          userRes.data.login
+        );
+        const repoApiBase = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
+        if (req.body?.syncAppUrl !== false) {
+          await syncGithubAppUrlVariable(repoApiBase, token, apkServerUrl).catch(
+            () => undefined
+          );
+        }
+
+        const dispatchRes = await githubApiRequest<{ message?: string }>(
+          `${repoApiBase}/actions/workflows/build-apk.yml/dispatches`,
+          token,
+          {
+            method: 'POST',
+            body: { ref: branch },
+          }
+        );
+
+        if (!dispatchRes.ok) {
+          const baseErr =
+            dispatchRes.status === 404
+              ? 'রিপোজিটরিতে .github/workflows/build-apk.yml পাওয়া যায়নি। আগে «সম্পূর্ণ কোড + Android APK ওয়ার্কফ্লো» অথবা «ভাগ ২» পুশ করুন।'
+              : formatGithubErrorMessage(
+                  dispatchRes.status,
+                  dispatchRes.data?.message || 'APK বিল্ড চালু করা যায়নি।',
+                  true
+                );
+          res.status(dispatchRes.status || 400).json({
+            success: false,
+            message: baseErr,
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          repoUrl: `https://github.com/${owner}/${repo}`,
+          actionsUrl: `https://github.com/${owner}/${repo}/actions/workflows/build-apk.yml`,
+          message:
+            'Android APK বিল্ড শুরু হয়েছে! কিছুক্ষণ পর «APK বিল্ড স্ট্যাটাস / ডাউনলোড রিফ্রেশ» চেপে সরাসরি ডাউনলোড করুন।',
+        });
+      } catch (err) {
+        res.status(400).json({
+          success: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'APK বিল্ড চালু করতে সমস্যা হয়েছে।',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/github/apk-status',
+    requirePermission('settings'),
+    async (req, res) => {
+      try {
+        const token = validateGithubToken(req.body?.token);
+        const branch = String(req.body?.branch || '').trim();
+        const userRes = await githubApiRequest<{ login?: string; message?: string }>(
+          '/user',
+          token
+        );
+        if (!userRes.ok || !userRes.data?.login) {
+          res.status(401).json({
+            success: false,
+            message: formatGithubErrorMessage(
+              userRes.status,
+              userRes.data?.message || 'GitHub টোকেন যাচাই ব্যর্থ হয়েছে।',
+              false
+            ),
+          });
+          return;
+        }
+
+        const { owner, repo } = parseGithubRepoInput(
+          req.body?.repo,
+          userRes.data.login
+        );
+        const repoApiBase = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+        const branchQuery = branch ? `&branch=${encodeURIComponent(branch)}` : '';
+
+        const runsRes = await githubApiRequest<{
+          workflow_runs?: Array<{
+            id: number;
+            run_number?: number;
+            status?: string;
+            conclusion?: string | null;
+            html_url?: string;
+            created_at?: string;
+            updated_at?: string;
+            head_branch?: string;
+            display_title?: string;
+          }>;
+          message?: string;
+        }>(
+          `${repoApiBase}/actions/workflows/build-apk.yml/runs?per_page=5${branchQuery}`,
+          token
+        );
+
+        if (runsRes.status === 404) {
+          res.json({
+            success: true,
+            hasRun: false,
+            message:
+              'এখনো build-apk.yml ওয়ার্কফ্লো পাওয়া যায়নি। আগে কোড পুশ করুন।',
+          });
+          return;
+        }
+
+        if (!runsRes.ok) {
+          res.status(runsRes.status || 400).json({
+            success: false,
+            message: formatGithubErrorMessage(
+              runsRes.status,
+              runsRes.data?.message || 'APK বিল্ড স্ট্যাটাস আনা যায়নি।',
+              false
+            ),
+          });
+          return;
+        }
+
+        const runs = Array.isArray(runsRes.data?.workflow_runs)
+          ? runsRes.data.workflow_runs
+          : [];
+        if (runs.length === 0) {
+          res.json({
+            success: true,
+            hasRun: false,
+            message: 'এখনো কোনো APK বিল্ড চালু হয়নি।',
+          });
+          return;
+        }
+
+        const latest = runs[0];
+        let artifact: {
+          id: number;
+          name: string;
+          sizeInBytes: number;
+          expired: boolean;
+          expiresAt: string;
+        } | null = null;
+
+        if (latest.status === 'completed' && latest.conclusion === 'success') {
+          const artRes = await githubApiRequest<{
+            artifacts?: Array<{
+              id: number;
+              name?: string;
+              size_in_bytes?: number;
+              expired?: boolean;
+              expires_at?: string;
+            }>;
+          }>(`${repoApiBase}/actions/runs/${latest.id}/artifacts`, token);
+
+          const artifacts =
+            artRes.ok && Array.isArray(artRes.data?.artifacts)
+              ? artRes.data.artifacts
+              : [];
+          const apkArt =
+            artifacts.find((a) => /apk/i.test(String(a.name || ''))) ||
+            artifacts[0];
+          if (apkArt && !apkArt.expired) {
+            artifact = {
+              id: apkArt.id,
+              name: String(apkArt.name || 'Challan-Scan-Android-APK'),
+              sizeInBytes: Number(apkArt.size_in_bytes || 0),
+              expired: Boolean(apkArt.expired),
+              expiresAt: String(apkArt.expires_at || ''),
+            };
+          }
+        }
+
+        res.json({
+          success: true,
+          hasRun: true,
+          run: {
+            id: latest.id,
+            runNumber: Number(latest.run_number || 0),
+            status: String(latest.status || ''),
+            conclusion: latest.conclusion || null,
+            htmlUrl: String(latest.html_url || ''),
+            createdAt: String(latest.created_at || ''),
+            updatedAt: String(latest.updated_at || ''),
+            branch: String(latest.head_branch || ''),
+            title: String(latest.display_title || 'Build Android APK'),
+          },
+          artifact,
+        });
+      } catch (err) {
+        res.status(400).json({
+          success: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'APK বিল্ড স্ট্যাটাস যাচাই ব্যর্থ হয়েছে।',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/github/apk-download',
+    requirePermission('settings'),
+    async (req, res) => {
+      try {
+        const token = validateGithubToken(req.body?.token);
+        const artifactId = String(req.body?.artifactId || '').trim();
+        if (!/^\d+$/.test(artifactId)) {
+          throw new Error('অবৈধ APK artifact ID।');
+        }
+
+        const userRes = await githubApiRequest<{ login?: string; message?: string }>(
+          '/user',
+          token
+        );
+        if (!userRes.ok || !userRes.data?.login) {
+          res.status(401).json({
+            success: false,
+            message: formatGithubErrorMessage(
+              userRes.status,
+              userRes.data?.message || 'GitHub টোকেন যাচাই ব্যর্থ হয়েছে।',
+              false
+            ),
+          });
+          return;
+        }
+
+        const { owner, repo } = parseGithubRepoInput(
+          req.body?.repo,
+          userRes.data.login
+        );
+        const artifactUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/artifacts/${artifactId}/zip`;
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 90000);
+        try {
+          // Request signed redirect URL manually so PAT is NEVER sent to external blob storage
+          const initialRes = await fetch(artifactUrl, {
+            method: 'GET',
+            signal: controller.signal,
+            redirect: 'manual',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+              'User-Agent': 'Challan-Scan-Portal',
+            },
+          });
+
+          let fileRes: globalThis.Response = initialRes;
+          if (
+            initialRes.status >= 300 &&
+            initialRes.status < 400 &&
+            initialRes.headers.get('location')
+          ) {
+            const loc = initialRes.headers.get('location')!;
+            let parsedLoc: URL;
+            try {
+              parsedLoc = new URL(loc);
+            } catch {
+              throw new Error('ডাউনলোড লিংক অবৈধ।');
+            }
+            if (
+              parsedLoc.protocol !== 'https:' ||
+              (!parsedLoc.hostname.endsWith('.githubusercontent.com') &&
+                !parsedLoc.hostname.endsWith('.blob.core.windows.net') &&
+                parsedLoc.hostname !== 'github.com' &&
+                !parsedLoc.hostname.endsWith('.github.com'))
+            ) {
+              throw new Error('অনিরাপদ ডাউনলোড লিংক প্রত্যাখ্যান করা হয়েছে।');
+            }
+            fileRes = await fetch(parsedLoc.toString(), {
+              method: 'GET',
+              signal: controller.signal,
+            });
+          }
+
+          if (!fileRes.ok) {
+            res.status(fileRes.status || 400).json({
+              success: false,
+              message:
+                'GitHub থেকে APK ফাইল ডাউনলোড করা যায়নি। বিল্ড স্ট্যাটাস রিফ্রেশ করে আবার চেষ্টা করুন।',
+            });
+            return;
+          }
+
+          const arrBuf = await fileRes.arrayBuffer();
+          const buf = Buffer.from(arrBuf);
+          res.setHeader('Content-Type', 'application/zip');
+          res.setHeader(
+            'Content-Disposition',
+            'attachment; filename="Challan-Scan-Android-APK.zip"'
+          );
+          res.setHeader('Content-Length', String(buf.length));
+          res.send(buf);
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (err) {
+        res.status(400).json({
+          success: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'APK ডাউনলোড ব্যর্থ হয়েছে।',
+        });
+      }
+    }
+  );
 
   const httpServer = http.createServer(app);
 
