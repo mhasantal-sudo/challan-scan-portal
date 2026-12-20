@@ -17,12 +17,7 @@ import {
   Copy,
   Database,
   Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
   FileText,
-  FolderGit2,
-  GitBranch,
   ImagePlus,
   Italic,
   KeyRound,
@@ -30,10 +25,8 @@ import {
   Loader2,
   Lock,
   LogOut,
-  Play,
   Plus,
   RefreshCw,
-  Rocket,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -60,10 +53,6 @@ import type {
 } from '../types.ts';
 import { apiFetch, resolveApiUrl, setAuthToken } from '../utils/api.ts';
 import { saveBlobFile, type SaveFileResult } from '../utils/nativeExport.ts';
-import {
-  GITHUB_EXTRACT_WORKFLOW_YAML,
-  buildGithubApkWorkflowYaml,
-} from '../utils/githubWorkflows.ts';
 import {
   DEFAULT_ACTIVE_FISCAL_YEAR,
   DEFAULT_LICENSE_FEES,
@@ -96,6 +85,7 @@ import {
   VERIFICATION_TEMPLATE_TOKENS,
 } from '../utils/verificationReport.ts';
 import { renderKhatIcon } from './CategoryHub.tsx';
+import GitHubPushCard from './GitHubPushCard.tsx';
 
 export type SettingsSectionKey =
   | 'sync'
@@ -248,7 +238,7 @@ export function SettingsView({
     allowedEmails:
       settings.allowedEmails && settings.allowedEmails.length > 0
         ? settings.allowedEmails
-        : ['foodchannelregister@gmail.com'],
+        : ['ucfstock@gmail.com'],
     hideDealerIds:
       typeof settings.hideDealerIds === 'boolean'
         ? settings.hideDealerIds
@@ -268,7 +258,7 @@ export function SettingsView({
       allowedEmails:
         settings.allowedEmails && settings.allowedEmails.length > 0
           ? settings.allowedEmails
-          : ['foodchannelregister@gmail.com'],
+          : ['ucfstock@gmail.com'],
       hideDealerIds:
         typeof settings.hideDealerIds === 'boolean'
           ? settings.hideDealerIds
@@ -304,110 +294,6 @@ export function SettingsView({
   const [copiedWorkflow, setCopiedWorkflow] = useState<'extract' | 'apk' | null>(
     null
   );
-
-  // Direct GitHub Push & Auto-APK state (PAT held in React memory only)
-  const [ghToken, setGhToken] = useState('');
-  const [showGhToken, setShowGhToken] = useState(false);
-  const [ghOwner, setGhOwner] = useState(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem('challan_github_push_prefs') || '{}'
-      ) as { owner?: string };
-      return saved.owner || '';
-    } catch {
-      return '';
-    }
-  });
-  const [ghRepo, setGhRepo] = useState(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem('challan_github_push_prefs') || '{}'
-      ) as { repo?: string };
-      return saved.repo || 'challan-scan-portal';
-    } catch {
-      return 'challan-scan-portal';
-    }
-  });
-  const [ghBranch, setGhBranch] = useState(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem('challan_github_push_prefs') || '{}'
-      ) as { branch?: string };
-      return saved.branch || 'main';
-    } catch {
-      return 'main';
-    }
-  });
-  const [ghPushMode, setGhPushMode] = useState<
-    'direct-source' | 'web-source-only' | 'zip-and-workflow' | 'source-and-zip'
-  >('direct-source');
-  const [ghCreateIfMissing, setGhCreateIfMissing] = useState(true);
-  const [ghIsPrivate, setGhIsPrivate] = useState(false);
-  const [ghTriggerApkBuild, setGhTriggerApkBuild] = useState(true);
-  const [ghAppUrl, setGhAppUrl] = useState(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem('challan_github_push_prefs') || '{}'
-      ) as { appUrl?: string };
-      return saved.appUrl || '';
-    } catch {
-      return '';
-    }
-  });
-  const [ghCommitMsg, setGhCommitMsg] = useState(
-    'Update Challan Scan web & Android source'
-  );
-  const [ghVerifying, setGhVerifying] = useState(false);
-  const [ghPushing, setGhPushing] = useState(false);
-  const [ghRunsLoading, setGhRunsLoading] = useState(false);
-  const [ghDownloadingArtifactId, setGhDownloadingArtifactId] = useState<
-    number | null
-  >(null);
-  const [ghVerifiedUser, setGhVerifiedUser] = useState<{
-    login: string;
-    name: string;
-    hasWorkflowScope: boolean;
-    scopes: string[];
-    repos: Array<{
-      name: string;
-      fullName: string;
-      owner: string;
-      defaultBranch: string;
-      private: boolean;
-      htmlUrl: string;
-    }>;
-  } | null>(null);
-  const [ghPushResult, setGhPushResult] = useState<{
-    repoCreated: boolean;
-    owner: string;
-    repo: string;
-    branch: string;
-    fileCount: number;
-    commitSha: string;
-    commitUrl: string;
-    repoUrl: string;
-    actionsUrl: string;
-    apkBuildTriggered: boolean;
-    apkTriggerMessage?: string;
-  } | null>(null);
-  const [ghRuns, setGhRuns] = useState<
-    Array<{
-      id: number;
-      name: string;
-      status: string;
-      conclusion: string | null;
-      failedStep?: string;
-      htmlUrl: string;
-      createdAt: string;
-      branch: string;
-      artifacts: Array<{ id: number; name: string; sizeInBytes: number }>;
-    }>
-  >([]);
-  const [ghFeedback, setGhFeedback] = useState<{
-    tone: 'success' | 'error';
-    text: string;
-  } | null>(null);
-
   const [lockPasswordInput, setLockPasswordInput] = useState('');
   const [lockBusy, setLockBusy] = useState(false);
   const [lockMsg, setLockMsg] = useState<{
@@ -793,7 +679,12 @@ export function SettingsView({
   }
 
   async function getExportDirectUrl(
-    kind: 'source-zip' | 'source-bundle' | 'full-backup'
+    kind:
+      | 'source-zip'
+      | 'source-zip-part1'
+      | 'source-zip-part2'
+      | 'source-bundle'
+      | 'full-backup'
   ): Promise<string | undefined> {
     try {
       const ticketRes = await apiFetch('/api/export/ticket', {
@@ -857,6 +748,43 @@ export function SettingsView({
       );
       const msg = formatDownloadSuccessText(
         'সম্পূর্ণ সোর্স কোড (.zip)',
+        mode
+      );
+      setDownloadFeedback({ tone: 'success', text: msg });
+      setStatusMsg({ tone: 'success', text: msg });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'ZIP ডাউনলোড ব্যর্থ হয়েছে।';
+      setDownloadFeedback({ tone: 'error', text: msg });
+      setStatusMsg({ tone: 'error', text: msg });
+    } finally {
+      setDownloadingZip(false);
+    }
+  }
+
+  async function handleDownloadSourceZipPart(part: 1 | 2) {
+    setDownloadingZip(true);
+    setStatusMsg(null);
+    setDownloadFeedback(null);
+    const kind = part === 1 ? 'source-zip-part1' : 'source-zip-part2';
+    const fileName =
+      part === 1
+        ? 'Challan_Portal_Source_Part1.zip'
+        : 'Challan_Portal_Source_Part2.zip';
+    try {
+      const [res, directDownloadUrl] = await Promise.all([
+        apiFetch(`/api/export/source-zip?part=${part}`),
+        getExportDirectUrl(kind),
+      ]);
+      if (!res.ok) {
+        throw new Error(`পার্ট ${toBengaliDigits(part)} ZIP ডাউনলোড করা যায়নি।`);
+      }
+      const blob = await res.blob();
+      const mode = await saveBlobFile(blob, fileName, 'application/zip', {
+        directDownloadUrl,
+      });
+      const msg = formatDownloadSuccessText(
+        `সোর্স কোড পার্ট ${toBengaliDigits(part)} (.zip)`,
         mode
       );
       setDownloadFeedback({ tone: 'success', text: msg });
@@ -944,8 +872,311 @@ export function SettingsView({
     }
   }
 
-  const githubExtractWorkflowYaml = GITHUB_EXTRACT_WORKFLOW_YAML;
-  const githubApkWorkflowYaml = buildGithubApkWorkflowYaml(ghAppUrl);
+  const githubExtractWorkflowYaml = `name: Extract Uploaded ZIP
+
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP and commit files
+        run: |
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "কোনো .zip ফাইল পাওয়া যায়নি!"
+            exit 0
+          fi
+          unzip -o "$ZIP_FILE" -x ".github/workflows/*" -d .
+          rm -f "$ZIP_FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git reset HEAD -- .github/workflows/ 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract $ZIP_FILE into repository"
+            git push
+          fi`;
+
+  const githubApkWorkflowYaml = `name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install & Build Web Assets
+        env:
+          VITE_API_BASE_URL: \${{ vars.APP_URL || '' }}
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Setup Capacitor Android & Build APK
+        env:
+          CI: 'true'
+        run: |
+          npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share
+          if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
+            npx cap init "Challan Scan" "com.foodoffice.challanscan" --web-dir=dist
+          fi
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\\n    <application|' "$MANIFEST"
+          fi
+          MAIN_ACT="android/app/src/main/java/com/foodoffice/challanscan/MainActivity.java"
+          mkdir -p "$(dirname "$MAIN_ACT")"
+          cat <<'EOF' > "$MAIN_ACT"
+          package com.foodoffice.challanscan;
+
+          import android.app.DownloadManager;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.print.PrintAttributes;
+          import android.print.PrintDocumentAdapter;
+          import android.print.PrintManager;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.CookieManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.URLUtil;
+          import android.webkit.WebView;
+          import android.widget.Toast;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.BridgeActivity;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
+          public class MainActivity extends BridgeActivity {
+
+              private void attachNativeBridge() {
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      WebView webView = getBridge().getWebView();
+                      webView.addJavascriptInterface(new AndroidNativeBridge(), "AndroidNative");
+                      webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                          try {
+                              if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                                  DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                                  String cleanMime = (mimetype != null ? mimetype.split(";")[0].trim() : "");
+                                  if (!cleanMime.isEmpty()) request.setMimeType(cleanMime);
+                                  String cookies = CookieManager.getInstance().getCookie(url);
+                                  if (cookies != null) request.addRequestHeader("Cookie", cookies);
+                                  request.addRequestHeader("User-Agent", userAgent);
+                                  String fileName = URLUtil.guessFileName(url, contentDisposition, cleanMime);
+                                  request.setTitle(fileName);
+                                  request.setDescription("ডাউনলোড হচ্ছে...");
+                                  request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                                  request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                                  DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                                  if (dm != null) {
+                                      dm.enqueue(request);
+                                      Toast.makeText(MainActivity.this, "Downloads ফোল্ডারে ডাউনলোড শুরু হয়েছে: " + fileName, Toast.LENGTH_LONG).show();
+                                  }
+                              }
+                          } catch (Exception e) {
+                              Toast.makeText(MainActivity.this, "Download error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                          }
+                      });
+                  }
+              }
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  attachNativeBridge();
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  attachNativeBridge();
+              }
+
+              private class AndroidNativeBridge {
+
+                  @JavascriptInterface
+                  public void printWebView(final String jobName) {
+                      MainActivity.this.runOnUiThread(() -> {
+                          try {
+                              WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                              if (webView == null) return;
+                              PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                              if (printManager == null) return;
+                              String safeJob = (jobName != null && !jobName.trim().isEmpty())
+                                  ? jobName.trim()
+                                  : "Challan_Report";
+                              PrintDocumentAdapter printAdapter = webView.createPrintDocumentAdapter(safeJob);
+                              PrintAttributes.Builder builder = new PrintAttributes.Builder();
+                              builder.setMediaSize(PrintAttributes.MediaSize.ISO_A4);
+                              printManager.print(safeJob, printAdapter, builder.build());
+                          } catch (Exception e) {
+                              Toast.makeText(MainActivity.this, "Print failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public String saveToDownloads(String base64Data, String fileName, String mimeType) {
+                      try {
+                          String cleanBase64 = base64Data != null ? base64Data : "";
+                          int commaIdx = cleanBase64.indexOf(',');
+                          if (cleanBase64.startsWith("data:") && commaIdx > 0) {
+                              cleanBase64 = cleanBase64.substring(commaIdx + 1);
+                          }
+                          byte[] bytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+                          String safeName = (fileName != null && !fileName.trim().isEmpty())
+                              ? fileName.trim().replaceAll("[/:*?<>|]+", "_")
+                              : "challan_export";
+                          String rawMime = (mimeType != null && !mimeType.trim().isEmpty())
+                              ? mimeType.trim()
+                              : "application/octet-stream";
+                          int semiIdx = rawMime.indexOf(';');
+                          String resolvedMime = (semiIdx > 0 ? rawMime.substring(0, semiIdx) : rawMime).trim();
+                          if (resolvedMime.isEmpty()) resolvedMime = "application/octet-stream";
+
+                          Uri savedUri = null;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              ContentValues values = new ContentValues();
+                              values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                              values.put(MediaStore.Downloads.MIME_TYPE, resolvedMime);
+                              values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                              values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                              ContentResolver resolver = getContentResolver();
+                              savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                              if (savedUri != null) {
+                                  try (OutputStream os = resolver.openOutputStream(savedUri)) {
+                                      if (os != null) {
+                                          os.write(bytes);
+                                          os.flush();
+                                      }
+                                  }
+                                  values.clear();
+                                  values.put(MediaStore.Downloads.IS_PENDING, 0);
+                                  resolver.update(savedUri, values, null, null);
+                              }
+                          } else {
+                              File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                              if (dir == null || (!dir.exists() && !dir.mkdirs())) {
+                                  dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                              }
+                              if (dir == null) {
+                                  dir = getCacheDir();
+                              }
+                              if (!dir.exists()) {
+                                  dir.mkdirs();
+                              }
+                              File outFile = new File(dir, safeName);
+                              try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                  fos.write(bytes);
+                                  fos.flush();
+                              }
+                              try {
+                                  savedUri = FileProvider.getUriForFile(
+                                      MainActivity.this,
+                                      getPackageName() + ".fileprovider",
+                                      outFile
+                                  );
+                              } catch (Exception fpErr) {
+                                  File appDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                                  if (appDir == null) appDir = getCacheDir();
+                                  if (appDir != null) {
+                                      if (!appDir.exists()) appDir.mkdirs();
+                                      File shareCopy = new File(appDir, safeName);
+                                      try (FileOutputStream fos2 = new FileOutputStream(shareCopy)) {
+                                          fos2.write(bytes);
+                                          fos2.flush();
+                                      }
+                                      savedUri = FileProvider.getUriForFile(
+                                          MainActivity.this,
+                                          getPackageName() + ".fileprovider",
+                                          shareCopy
+                                      );
+                                  }
+                              }
+                          }
+
+                          if (savedUri == null) {
+                              return "ERROR:Could not create file";
+                          }
+
+                          final Uri finalUri = savedUri;
+                          final String finalMime = resolvedMime;
+                          MainActivity.this.runOnUiThread(() -> {
+                              Toast.makeText(
+                                  MainActivity.this,
+                                  "Downloads ফোল্ডারে সেভ হয়েছে: " + safeName,
+                                  Toast.LENGTH_LONG
+                              ).show();
+                              try {
+                                  Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                                  viewIntent.setDataAndType(finalUri, finalMime);
+                                  viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                  startActivity(Intent.createChooser(viewIntent, safeName));
+                              } catch (Exception ignored) {
+                                  try {
+                                      Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                                      shareIntent.setType(finalMime);
+                                      shareIntent.putExtra(Intent.EXTRA_STREAM, finalUri);
+                                      shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                      startActivity(Intent.createChooser(shareIntent, safeName));
+                                  } catch (Exception ignored2) {}
+                              }
+                          });
+                          return savedUri.toString();
+                      } catch (Exception e) {
+                          return "ERROR:" + e.getMessage();
+                      }
+                  }
+              }
+          }
+          EOF
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Challan-Scan-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk`;
 
   async function handleCopyWorkflow(type: 'extract' | 'apk', text: string) {
     try {
@@ -957,295 +1188,6 @@ export function SettingsView({
         tone: 'error',
         text: 'স্বয়ংক্রিয় কপি হয়নি — নিচের কোড বক্স থেকে ম্যানুয়ালি কপি করুন।',
       });
-    }
-  }
-
-  function saveGithubNonSecretPrefs(next: {
-    owner: string;
-    repo: string;
-    branch: string;
-    appUrl: string;
-  }) {
-    try {
-      localStorage.setItem('challan_github_push_prefs', JSON.stringify(next));
-    } catch {
-      // ignore storage errors
-    }
-  }
-
-  async function handleVerifyGithubToken() {
-    if (!ghToken.trim()) {
-      setGhFeedback({
-        tone: 'error',
-        text: 'অনুগ্রহ করে আপনার GitHub Personal Access Token দিন।',
-      });
-      return;
-    }
-    setGhVerifying(true);
-    setGhFeedback(null);
-    try {
-      const res = await apiFetch('/api/github/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: ghToken.trim() }),
-      });
-      const json = (await res.json()) as {
-        success: boolean;
-        message?: string;
-        login?: string;
-        name?: string;
-        hasWorkflowScope?: boolean;
-        scopes?: string[];
-        repos?: Array<{
-          name: string;
-          fullName: string;
-          owner: string;
-          defaultBranch: string;
-          private: boolean;
-          htmlUrl: string;
-        }>;
-      };
-      if (!res.ok || !json.success || !json.login) {
-        throw new Error(json.message || 'GitHub Token যাচাই ব্যর্থ হয়েছে।');
-      }
-      setGhVerifiedUser({
-        login: json.login,
-        name: json.name || json.login,
-        hasWorkflowScope: json.hasWorkflowScope !== false,
-        scopes: json.scopes || [],
-        repos: json.repos || [],
-      });
-      const resolvedOwner = ghOwner.trim() || json.login;
-      if (!ghOwner.trim()) {
-        setGhOwner(json.login);
-      }
-      saveGithubNonSecretPrefs({
-        owner: resolvedOwner,
-        repo: ghRepo.trim() || 'challan-scan-portal',
-        branch: ghBranch.trim() || 'main',
-        appUrl: ghAppUrl.trim(),
-      });
-      setGhFeedback({
-        tone: 'success',
-        text: `GitHub অ্যাকাউন্ট সংযুক্ত হয়েছে: @${json.login} (${toBengaliDigits(
-          (json.repos || []).length
-        )}টি রিপোজিটরি পাওয়া গেছে)`,
-      });
-    } catch (err) {
-      setGhVerifiedUser(null);
-      setGhFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'টোকেন যাচাই ব্যর্থ হয়েছে।',
-      });
-    } finally {
-      setGhVerifying(false);
-    }
-  }
-
-  async function handlePushToGithub() {
-    if (!ghToken.trim()) {
-      setGhFeedback({
-        tone: 'error',
-        text: 'GitHub-এ পুশ করতে আপনার GitHub Personal Access Token (PAT) দিন।',
-      });
-      return;
-    }
-    if (!ghRepo.trim()) {
-      setGhFeedback({
-        tone: 'error',
-        text: 'GitHub রিপোজিটরি নাম বা লিংক দিন (যেমন: challan-scan-portal)।',
-      });
-      return;
-    }
-    setGhPushing(true);
-    setGhFeedback(null);
-    setGhPushResult(null);
-    saveGithubNonSecretPrefs({
-      owner: ghOwner.trim(),
-      repo: ghRepo.trim(),
-      branch: ghBranch.trim() || 'main',
-      appUrl: ghAppUrl.trim(),
-    });
-    try {
-      const res = await apiFetch('/api/github/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: ghToken.trim(),
-          owner: ghOwner.trim(),
-          repo: ghRepo.trim(),
-          branch: ghBranch.trim() || 'main',
-          commitMessage: ghCommitMsg.trim(),
-          pushMode: ghPushMode,
-          createIfMissing: ghCreateIfMissing,
-          isPrivate: ghIsPrivate,
-          triggerApkBuild:
-            ghTriggerApkBuild &&
-            (ghPushMode === 'direct-source' || ghPushMode === 'source-and-zip'),
-          appUrl: ghAppUrl.trim(),
-        }),
-      });
-      const json = (await res.json()) as {
-        success: boolean;
-        message?: string;
-        repoCreated?: boolean;
-        owner?: string;
-        repo?: string;
-        branch?: string;
-        fileCount?: number;
-        cleanedZipCount?: number;
-        commitSha?: string;
-        commitUrl?: string;
-        repoUrl?: string;
-        actionsUrl?: string;
-        apkBuildTriggered?: boolean;
-        apkTriggerMessage?: string;
-      };
-      if (!res.ok || !json.success || !json.commitSha) {
-        throw new Error(json.message || 'GitHub-এ পুশ করা যায়নি।');
-      }
-      if (json.owner) {
-        setGhOwner(json.owner);
-      }
-      setGhPushResult({
-        repoCreated: Boolean(json.repoCreated),
-        owner: json.owner || ghOwner.trim(),
-        repo: json.repo || ghRepo.trim(),
-        branch: json.branch || ghBranch.trim() || 'main',
-        fileCount: json.fileCount || 0,
-        commitSha: json.commitSha,
-        commitUrl: json.commitUrl || '',
-        repoUrl: json.repoUrl || '',
-        actionsUrl: json.actionsUrl || '',
-        apkBuildTriggered: Boolean(json.apkBuildTriggered),
-        apkTriggerMessage: json.apkTriggerMessage,
-      });
-      const cleanedNote =
-        json.cleanedZipCount && json.cleanedZipCount > 0
-          ? ` (পুরনো ${toBengaliDigits(json.cleanedZipCount)}টি .zip ফাইল পরিষ্কার হয়েছে)`
-          : '';
-      setGhFeedback({
-        tone: 'success',
-        text: json.apkBuildTriggered
-          ? `সফলভাবে ${toBengaliDigits(
-              json.fileCount || 0
-            )}টি ফাইল GitHub-এ পুশ হয়েছে ও Android APK বিল্ড শুরু হয়েছে!${cleanedNote}`
-          : ghPushMode === 'zip-and-workflow'
-            ? `সফলভাবে ZIP ফাইল ও ওয়ার্কফ্লো GitHub-এ পুশ হয়েছে! Extract শেষ হলে নিচে থেকে APK বিল্ড চালু করুন।`
-            : `সফলভাবে ${toBengaliDigits(
-                json.fileCount || 0
-              )}টি ফাইল GitHub-এ পুশ হয়েছে!${cleanedNote}`,
-      });
-      void handleFetchGithubRuns(false);
-    } catch (err) {
-      setGhFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'GitHub পুশ ব্যর্থ হয়েছে।',
-      });
-    } finally {
-      setGhPushing(false);
-    }
-  }
-
-  async function handleFetchGithubRuns(triggerRun = false) {
-    if (!ghToken.trim() || !ghRepo.trim()) {
-      setGhFeedback({
-        tone: 'error',
-        text: 'স্ট্যাটাস দেখতে Token এবং রিপোজিটরি নাম দিন।',
-      });
-      return;
-    }
-    setGhRunsLoading(true);
-    if (triggerRun) setGhFeedback(null);
-    try {
-      const res = await apiFetch('/api/github/status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: ghToken.trim(),
-          owner: ghOwner.trim(),
-          repo: ghRepo.trim(),
-          branch: ghBranch.trim() || 'main',
-          triggerRun,
-        }),
-      });
-      const json = (await res.json()) as {
-        success: boolean;
-        message?: string;
-        triggered?: boolean;
-        owner?: string;
-        runs?: Array<{
-          id: number;
-          name: string;
-          status: string;
-          conclusion: string | null;
-          failedStep?: string;
-          htmlUrl: string;
-          createdAt: string;
-          branch: string;
-          artifacts: Array<{ id: number; name: string; sizeInBytes: number }>;
-        }>;
-      };
-      if (!res.ok || !json.success) {
-        throw new Error(json.message || 'Actions স্ট্যাটাস লোড হয়নি।');
-      }
-      if (json.owner && !ghOwner.trim()) {
-        setGhOwner(json.owner);
-      }
-      setGhRuns(json.runs || []);
-      if (json.triggered) {
-        setGhFeedback({
-          tone: 'success',
-          text: 'Android APK বিল্ড ওয়ার্কফ্লো চালু করা হয়েছে! ২–৩ মিনিট পর "স্ট্যাটাস রিফ্রেশ" করুন।',
-        });
-      }
-    } catch (err) {
-      setGhFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'স্ট্যাটাস লোড ব্যর্থ।',
-      });
-    } finally {
-      setGhRunsLoading(false);
-    }
-  }
-
-  async function handleDownloadGithubArtifact(
-    artifactId: number,
-    artifactName: string
-  ) {
-    if (!ghToken.trim() || !ghRepo.trim()) return;
-    setGhDownloadingArtifactId(artifactId);
-    try {
-      const res = await apiFetch('/api/github/artifact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: ghToken.trim(),
-          owner: ghOwner.trim(),
-          repo: ghRepo.trim(),
-          artifactId,
-          artifactName,
-        }),
-      });
-      if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as {
-          message?: string;
-        };
-        throw new Error(errJson.message || 'APK ডাউনলোড ব্যর্থ হয়েছে।');
-      }
-      const blob = await res.blob();
-      await saveBlobFile(blob, `${artifactName}.zip`, 'application/zip');
-      setGhFeedback({
-        tone: 'success',
-        text: `${artifactName}.zip ডাউনলোড সম্পন্ন হয়েছে! ZIP আনজিপ করলে ভেতরে app-debug.apk পাবেন।`,
-      });
-    } catch (err) {
-      setGhFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'APK ডাউনলোড ব্যর্থ।',
-      });
-    } finally {
-      setGhDownloadingArtifactId(null);
     }
   }
 
@@ -2160,7 +2102,7 @@ export function SettingsView({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800"
                 >
                   {em}
-                  {em !== 'foodchannelregister@gmail.com' && (
+                  {em !== 'ucfstock@gmail.com' && (
                     <button
                       type="button"
                       onClick={() => removeAllowedEmail(em)}
@@ -3971,606 +3913,111 @@ export function SettingsView({
         </div>
       )}
 
-      {/* SECTION 6: Full Source Code ZIP / Bundle & GitHub Workflows */}
+      {/* SECTION 6: Direct GitHub Two-Part Push + Source Code ZIP / Bundle & GitHub Workflows */}
       {activeSection === 'backup' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
-                <Code2 className="h-5 w-5" />
-              </span>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  সম্পূর্ণ সোর্স কোড (.zip / .txt) ও GitHub / Android APK
-                </h2>
-                <p className="text-xs text-slate-500">
-                  ZIP ফাইল ডাউনলোড করে সরাসরি GitHub-এ আপলোড করুন এবং নিচের কোড দিয়ে স্বয়ংক্রিয়ভাবে Extract ও APK বিল্ড করুন
-                </p>
-              </div>
-            </div>
+        <div className="space-y-4">
+          <GitHubPushCard
+            apkWorkflowYaml={githubApkWorkflowYaml}
+            extractWorkflowYaml={githubExtractWorkflowYaml}
+            onNotify={setStatusMsg}
+          />
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={downloadingZip}
-                onClick={() => void handleDownloadSourceZip()}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                {downloadingZip ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                সোর্স কোড (.zip) ডাউনলোড
-              </button>
-
-              <button
-                type="button"
-                disabled={downloadingSource}
-                onClick={() => void handleDownloadSourceBundle()}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                {downloadingSource ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                সোর্স কোড (.txt) ডাউনলোড
-              </button>
-
-              <button
-                type="button"
-                disabled={downloadingBackup}
-                onClick={() => void handleDownloadFullBackup()}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              >
-                {downloadingBackup ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Database className="h-4 w-4" />
-                )}
-                সব ডেটা ও ব্যাকআপ (.json) ডাউনলোড
-              </button>
-            </div>
-          </div>
-
-          {downloadFeedback && (
-            <div
-              role="status"
-              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
-                downloadFeedback.tone === 'success'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-red-200 bg-red-50 text-red-900'
-              }`}
-            >
-              {downloadFeedback.tone === 'success' && (
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-              )}
-              <span>{downloadFeedback.text}</span>
-            </div>
-          )}
-
-          {/* 1-Click Direct GitHub Push & Auto-APK Builder */}
-          <div className="rounded-2xl border border-indigo-200 bg-gradient-to-b from-indigo-50/50 via-white to-white p-4 sm:p-5 space-y-4">
-            {/* Header */}
-            <div className="space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2.5">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
-                    <FolderGit2 className="h-4.5 w-4.5" />
-                  </span>
-                  <h3 className="text-base font-extrabold leading-snug text-slate-900">
-                    ১-ক্লিকে সরাসরি GitHub-এ কোড পুশ করুন (ZIP / Unzip ছাড়াই)
-                  </h3>
-                </div>
-                {ghVerifiedUser && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                    <CheckCircle2 className="h-3.5 w-3.5" />@{ghVerifiedUser.login}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs leading-relaxed text-slate-600">
-                ফোন বা কম্পিউটার থেকে Unzip না করেই সরাসরি GitHub রিপোজিটরিতে সম্পূর্ণ সোর্স কোড ও{' '}
-                <code className="font-mono font-bold text-slate-800">
-                  .github/workflows/build-apk.yml
-                </code>{' '}
-                আপলোড করুন।
-              </p>
-
-              {/* 1-Click GitHub Token Creation Button */}
-              <div className="pt-0.5">
-                <a
-                  href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=Challan%20Scan%20APK%20Push"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-slate-800"
-                >
-                  <ExternalLink className="h-4 w-4 text-amber-400" />
-                  ১ ক্লিকে GitHub Token তৈরি করুন
-                </a>
-              </div>
-            </div>
-
-            {/* Clean Vertical Form Matching Mobile Workflow */}
-            <div className="space-y-3.5">
-              {/* Quick-pick if verified */}
-              {ghVerifiedUser && ghVerifiedUser.repos.length > 0 && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+                  <Code2 className="h-5 w-5" />
+                </span>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    আপনার রিপোজিটরি তালিকা থেকে বাছাই করুন (ঐচ্ছিক)
-                  </label>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      const chosen = ghVerifiedUser.repos.find(
-                        (r) => r.fullName === e.target.value
-                      );
-                      if (chosen) {
-                        setGhOwner(chosen.owner);
-                        setGhRepo(chosen.fullName);
-                        setGhBranch(chosen.defaultBranch || 'main');
-                        setGhCreateIfMissing(false);
-                      }
-                    }}
-                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none"
-                  >
-                    <option value="">
-                      -- বিদ্যমান রিপো বাছাই করুন অথবা নিচে নাম লিখুন --
-                    </option>
-                    {ghVerifiedUser.repos.map((r) => (
-                      <option key={r.fullName} value={r.fullName}>
-                        {r.fullName} ({r.private ? 'Private' : 'Public'} ·{' '}
-                        {r.defaultBranch})
-                      </option>
-                    ))}
-                  </select>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    সম্পূর্ণ সোর্স কোড (.zip / .txt) ও ২ ভাগে ডাউনলোড
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    চাইলে সম্পূর্ণ ZIP অথবা আলাদা পার্ট ১ ও পার্ট ২ ZIP ডাউনলোড করে GitHub-এ আপলোড করুন
+                  </p>
                 </div>
-              )}
-
-              {/* Single Clean Repo Name or Link */}
-              <div>
-                <label className="mb-1.5 block text-xs font-extrabold text-slate-800">
-                  GitHub রিপোজিটরি নাম বা লিংক
-                </label>
-                <input
-                  type="text"
-                  value={ghRepo}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setGhRepo(val);
-                    if (val.includes('/') || val.startsWith('http')) {
-                      setGhOwner('');
-                    }
-                  }}
-                  placeholder="challan-scan-portal অথবা username/repo"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 focus:border-indigo-600 focus:outline-none"
-                />
               </div>
 
-              {/* Branch */}
-              <div>
-                <label className="mb-1.5 block text-xs font-extrabold text-slate-800">
-                  Branch
-                </label>
-                <input
-                  type="text"
-                  value={ghBranch}
-                  onChange={(e) => setGhBranch(e.target.value)}
-                  placeholder="main"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 focus:border-indigo-600 focus:outline-none"
-                />
-              </div>
-
-              {/* GitHub PAT */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="block text-xs font-extrabold text-slate-800">
-                    GitHub Personal Access Token (PAT)
-                  </label>
-                  <button
-                    type="button"
-                    disabled={ghVerifying || !ghToken.trim()}
-                    onClick={() => void handleVerifyGithubToken()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
-                  >
-                    {ghVerifying ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <KeyRound className="h-3 w-3" />
-                    )}
-                    টোকেন যাচাই ও রিপো লোড
-                  </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showGhToken ? 'text' : 'password'}
-                    value={ghToken}
-                    onChange={(e) => setGhToken(e.target.value)}
-                    placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
-                    autoComplete="off"
-                    className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-3.5 pr-11 font-mono text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGhToken((v) => !v)}
-                    aria-label={showGhToken ? 'টোকেন লুকান' : 'টোকেন দেখুন'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
-                  >
-                    {showGhToken ? (
-                      <EyeOff className="h-4.5 w-4.5" />
-                    ) : (
-                      <Eye className="h-4.5 w-4.5" />
-                    )}
-                  </button>
-                </div>
-                <p className="mt-1.5 text-[11px] leading-snug text-slate-500">
-                  টোকেনটি কোথাও সেভ করা হয় না — শুধু এই মুহূর্তে GitHub-এ ফাইল পুশ করতে ব্যবহৃত হয়।
-                </p>
-                {ghVerifiedUser && !ghVerifiedUser.hasWorkflowScope && (
-                  <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                    সতর্কতা: আপনার টোকেনে <code className="font-mono font-bold">workflow</code> পারমিশন দেখা যাচ্ছে না — উপরের ১-ক্লিকে Token তৈরি বাটন থেকে <code className="font-mono font-bold">repo</code> ও <code className="font-mono font-bold">workflow</code> সহ টোকেন বানান।
-                  </div>
-                )}
-              </div>
-
-              {/* Commit Message */}
-              <div>
-                <label className="mb-1.5 block text-xs font-extrabold text-slate-800">
-                  কমিট বার্তা (Commit Message)
-                </label>
-                <input
-                  type="text"
-                  value={ghCommitMsg}
-                  onChange={(e) => setGhCommitMsg(e.target.value)}
-                  placeholder="Update Challan Scan web & Android source"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 focus:border-indigo-600 focus:outline-none"
-                />
-              </div>
-
-              {/* Push Mode Radios */}
-              <div className="space-y-2.5 pt-1">
-                {[
-                  {
-                    id: 'direct-source' as const,
-                    label: 'সম্পূর্ণ কোড + Android APK ওয়ার্কফ্লো (সুপারিশকৃত)',
-                  },
-                  {
-                    id: 'web-source-only' as const,
-                    label: 'শুধু ওয়েব সোর্স কোড',
-                  },
-                  {
-                    id: 'zip-and-workflow' as const,
-                    label: 'সোর্স ZIP ফাইল + Extract ও APK ওয়ার্কফ্লো',
-                  },
-                ].map((opt) => (
-                  <label
-                    key={opt.id}
-                    className="flex items-start gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer"
-                  >
-                    <input
-                      type="radio"
-                      name="ghPushModeRadio"
-                      checked={ghPushMode === opt.id}
-                      onChange={() => setGhPushMode(opt.id)}
-                      className="mt-0.5 h-4.5 w-4.5 shrink-0 accent-indigo-600"
-                    />
-                    <span className="leading-snug">{opt.label}</span>
-                  </label>
-                ))}
-              </div>
-
-              {/* Checkboxes */}
-              <div className="space-y-2.5 pt-1">
-                <label className="flex items-start gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ghCreateIfMissing}
-                    onChange={(e) => setGhCreateIfMissing(e.target.checked)}
-                    className="mt-0.5 h-4.5 w-4.5 shrink-0 rounded accent-indigo-600"
-                  />
-                  <span className="leading-snug">
-                    রিপোজিটরি না থাকলে স্বয়ংক্রিয়ভাবে তৈরি করো
-                  </span>
-                </label>
-
-                {ghCreateIfMissing && (
-                  <label className="flex items-start gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={ghIsPrivate}
-                      onChange={(e) => setGhIsPrivate(e.target.checked)}
-                      className="mt-0.5 h-4.5 w-4.5 shrink-0 rounded accent-indigo-600"
-                    />
-                    <span className="leading-snug">
-                      Private রিপোজিটরি (Public রাখলে GitHub Actions APK বিল্ড ফ্রি)
-                    </span>
-                  </label>
-                )}
-
-                {ghPushMode === 'direct-source' && (
-                  <label className="flex items-start gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={ghTriggerApkBuild}
-                      onChange={(e) => setGhTriggerApkBuild(e.target.checked)}
-                      className="mt-0.5 h-4.5 w-4.5 shrink-0 rounded accent-indigo-600"
-                    />
-                    <span className="leading-snug">
-                      পুশের সাথে সাথেই স্বয়ংক্রিয়ভাবে Android APK বিল্ড শুরু করো
-                    </span>
-                  </label>
-                )}
-              </div>
-
-              {/* Optional Server URL for APK */}
-              <div className="rounded-xl border border-slate-200 bg-white/90 p-3">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-slate-700">
-                    APK সার্ভার URL (ঐচ্ছিক — খালি রাখলে অফলাইন/লোকাল মোড)
-                  </label>
-                  {typeof window !== 'undefined' &&
-                    window.location.origin.startsWith('https://') && (
-                      <button
-                        type="button"
-                        onClick={() => setGhAppUrl(window.location.origin)}
-                        className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
-                      >
-                        বর্তমান URL বসান
-                      </button>
-                    )}
-                </div>
-                <input
-                  type="url"
-                  value={ghAppUrl}
-                  onChange={(e) => setGhAppUrl(e.target.value)}
-                  placeholder="https://... (ঐচ্ছিক)"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              {/* Primary Indigo Push Button */}
-              <button
-                type="button"
-                disabled={ghPushing || !ghToken.trim() || !ghRepo.trim()}
-                onClick={() => void handlePushToGithub()}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 text-sm font-extrabold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-              >
-                {ghPushing ? (
-                  <Loader2 className="h-4.5 w-4.5 animate-spin" />
-                ) : (
-                  <Upload className="h-4.5 w-4.5" />
-                )}
-                {ghPushing ? 'GitHub-এ কোড পুশ হচ্ছে...' : 'GitHub-এ কোড পুশ করুন'}
-              </button>
-
-              {/* Secondary Status & Manual Trigger Buttons */}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={ghRunsLoading || !ghToken.trim() || !ghRepo.trim()}
-                  onClick={() => void handleFetchGithubRuns(false)}
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  disabled={downloadingZip}
+                  onClick={() => void handleDownloadSourceZip()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-rose-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
                 >
-                  {ghRunsLoading ? (
+                  {downloadingZip ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <RefreshCw className="h-4 w-4" />
+                    <Download className="h-4 w-4" />
                   )}
-                  APK বিল্ড স্ট্যাটাস / ডাউনলোড রিফ্রেশ
+                  সম্পূর্ণ সোর্স (.zip)
                 </button>
+
                 <button
                   type="button"
-                  disabled={ghRunsLoading || !ghToken.trim() || !ghRepo.trim()}
-                  onClick={() => void handleFetchGithubRuns(true)}
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                  disabled={downloadingZip}
+                  onClick={() => void handleDownloadSourceZipPart(1)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60 whitespace-nowrap cursor-pointer"
                 >
-                  <Play className="h-4 w-4" />
-                  ম্যানুয়ালি APK বিল্ড চালু করুন
+                  <Download className="h-3.5 w-3.5" />
+                  পার্ট ১ (.zip)
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloadingZip}
+                  onClick={() => void handleDownloadSourceZipPart(2)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  পার্ট ২ (.zip)
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloadingSource}
+                  onClick={() => void handleDownloadSourceBundle()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {downloadingSource ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  সোর্স কোড (.txt)
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloadingBackup}
+                  onClick={() => void handleDownloadFullBackup()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {downloadingBackup ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Database className="h-4 w-4" />
+                  )}
+                  সব ডেটা ব্যাকআপ (.json)
                 </button>
               </div>
             </div>
 
-            {/* Feedback Banner */}
-            {ghFeedback && (
+            {downloadFeedback && (
               <div
                 role="status"
-                className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
-                  ghFeedback.tone === 'success'
+                className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                  downloadFeedback.tone === 'success'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                     : 'border-red-200 bg-red-50 text-red-900'
                 }`}
               >
-                {ghFeedback.tone === 'success' && (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                {downloadFeedback.tone === 'success' && (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
                 )}
-                <span>{ghFeedback.text}</span>
+                <span>{downloadFeedback.text}</span>
               </div>
             )}
-
-            {/* Post-Push Success Box */}
-            {ghPushResult && (
-              <div className="rounded-xl border border-emerald-300 bg-white p-3.5 text-xs space-y-2.5">
-                <div className="font-extrabold text-emerald-900">
-                  পুশ সম্পন্ন: {ghPushResult.owner}/{ghPushResult.repo} ({ghPushResult.branch}) ·{' '}
-                  {toBengaliDigits(ghPushResult.fileCount)}টি ফাইল
-                  {ghPushResult.repoCreated ? ' · নতুন রিপোজিটরি তৈরি হয়েছে' : ''}
-                </div>
-                {ghPushResult.apkTriggerMessage && (
-                  <div className="font-semibold text-amber-800">
-                    নোট: স্বয়ংক্রিয় ট্রিগার সতর্কতা — {ghPushResult.apkTriggerMessage}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={ghPushResult.actionsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-indigo-700"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Actions ট্যাবে APK বিল্ড দেখুন
-                  </a>
-                  <a
-                    href={ghPushResult.repoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-bold text-slate-800 hover:bg-slate-100"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    রিপোজিটরি
-                  </a>
-                  <a
-                    href={ghPushResult.commitUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-bold text-slate-800 hover:bg-slate-100"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    কমিট ({ghPushResult.commitSha.slice(0, 7)})
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {/* Live Actions Runs & Direct APK Download */}
-            {ghRuns.length > 0 && (
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5">
-                <div className="text-xs font-extrabold text-slate-900">
-                  সাম্প্রতিক GitHub Actions বিল্ড ও APK ডাউনলোড
-                </div>
-                <div className="divide-y divide-slate-100">
-                  {ghRuns.map((run) => {
-                    const isDone = run.status === 'completed';
-                    const isOk = run.conclusion === 'success';
-                    return (
-                      <div
-                        key={run.id}
-                        className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-slate-900">
-                              {run.name}
-                            </span>
-                            <span
-                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                                isDone
-                                  ? isOk
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-red-100 text-red-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {isDone
-                                ? isOk
-                                  ? 'সফল'
-                                  : run.conclusion || 'ব্যর্থ'
-                                : 'চলমান'}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            ব্রাঞ্চ: {run.branch}
-                            {run.failedStep && (
-                              <span className="ml-2 font-semibold text-red-700">
-                                · ব্যর্থ ধাপ: {run.failedStep}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {run.artifacts.map((art) => (
-                            <button
-                              key={art.id}
-                              type="button"
-                              disabled={ghDownloadingArtifactId === art.id}
-                              onClick={() =>
-                                void handleDownloadGithubArtifact(art.id, art.name)
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-                            >
-                              {ghDownloadingArtifactId === art.id ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Download className="h-3.5 w-3.5" />
-                              )}
-                              {art.name}.zip (
-                              {toBengaliDigits(
-                                Math.max(1, Math.round(art.sizeInBytes / (1024 * 1024)))
-                              )}{' '}
-                              MB)
-                            </button>
-                          ))}
-                          <a
-                            href={run.htmlUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            বিস্তারিত
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* 4 Easy Steps Guide Card */}
-            <div className="rounded-2xl border border-indigo-200/80 bg-white p-4 space-y-2">
-              <h4 className="text-xs font-extrabold text-slate-900">
-                কীভাবে ব্যবহার করবেন (৪টি সহজ ধাপ):
-              </h4>
-              <ol className="list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-slate-700">
-                <li>
-                  উপরের «১ ক্লিকে GitHub Token তৈরি করুন» বাটনে ট্যাপ করুন → GitHub-এ{' '}
-                  <strong className="text-slate-900">repo</strong> ও{' '}
-                  <strong className="text-slate-900">workflow</strong> আগে থেকেই টিক দেওয়া থাকবে → নিচে{' '}
-                  <strong className="text-slate-900">Generate token</strong> চেপে টোকেন কপি করুন।
-                </li>
-                <li>
-                  টোকেনটি উপরের <strong className="text-slate-900">PAT</strong> ঘরে পেস্ট করুন এবং রিপোজিটরির নাম দিন (যেমন:{' '}
-                  <strong className="text-slate-900">challan-scan-portal</strong> বা আপনার আগের{' '}
-                  <strong className="text-slate-900">username/repo</strong>)।
-                </li>
-                <li>
-                  «GitHub-এ কোড পুশ করুন» চাপুন — কোনো ZIP/Unzip ছাড়াই সব কোড, ফন্ট ও{' '}
-                  <strong className="text-slate-900">.github</strong> ফোল্ডার উঠে যাবে (আগে ভুল করে আপলোড করা <strong className="text-slate-900">.zip</strong> থাকলে সেটিও পরিষ্কার হবে)।
-                </li>
-                <li>
-                  এরপর «Actions ট্যাবে APK বিল্ড দেখুন» খুললে বা উপরের স্ট্যাটাস রিফ্রেশ করলে ২–৩ মিনিটেই নতুন{' '}
-                  <strong className="text-slate-900">app-debug.apk</strong> ডাউনলোড করতে পারবেন।
-                </li>
-              </ol>
-            </div>
-
-            {/* Build Error Prevention Card */}
-            <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 space-y-2">
-              <h4 className="text-xs font-extrabold text-amber-950">
-                GitHub-এ বিল্ড এরর (✗) এড়িয়ে সঠিকভাবে APK বানানোর নিয়ম:
-              </h4>
-              <ol className="list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-amber-950/90">
-                <li>
-                  আগের রিপোজিটরিতে পুরনো{' '}
-                  <code className="font-mono font-bold">.github/workflows/build-apk.yml</code> অথবা পুরনো{' '}
-                  <code className="font-mono font-bold">package.json</code> /{' '}
-                  <code className="font-mono font-bold">capacitor.config.json</code> থাকলে সরাসরি{' '}
-                  <code className="font-mono font-bold">.zip</code> আপলোড করলে GitHub পুরনো ওয়ার্কফ্লো ও ফাইল বদলায় না—ফলে বিল্ড ১৬–২০ সেকেন্ডেই ব্যর্থ হয়।
-                </li>
-                <li>
-                  <strong className="text-amber-950">সবচেয়ে সহজ সমাধান (১-ক্লিকে পুশ):</strong> উপরের «১-ক্লিকে সরাসরি GitHub-এ কোড পুশ করুন» সেকশনে আপনার PAT ও রিপোজিটরি নাম দিয়ে পুশ করুন—সঠিক ফাইল ও{' '}
-                  <code className="font-mono font-bold">build-apk.yml</code> একসাথে উঠে যাবে।
-                </li>
-                <li>
-                  পুরনো রিপোজিটরিতে ম্যানুয়ালি আপলোড করতে চাইলে আগে{' '}
-                  <code className="font-mono font-bold">.github</code> ফোল্ডার ও পুরনো{' '}
-                  <code className="font-mono font-bold">.zip</code> ডিলিট করে নিন, অথবা নতুন রিপোজিটরি নাম ব্যবহার করুন।
-                </li>
-              </ol>
-            </div>
-          </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
@@ -4664,6 +4111,7 @@ export function SettingsView({
             </button>
           </div>
         </section>
+        </div>
       )}
 
       {statusMsg && (
@@ -4701,6 +4149,7 @@ export function SettingsView({
     </form>
   );
 }
+
 
 
 

@@ -104,6 +104,10 @@
         "licenseNo": { "type": "string", "maxLength": 120 },
         "expectedAmount": { "type": "string", "maxLength": 40 },
         "expectedTaxAmount": { "type": "string", "maxLength": 40 },
+        "expectedAmountManual": { "type": "boolean" },
+        "expectedTaxAmountManual": { "type": "boolean" },
+        "quantityManual": { "type": "boolean" },
+        "rateManual": { "type": "boolean" },
         "new37Code": { "type": "string", "maxLength": 60 },
         "taxCode": { "type": "string", "maxLength": 60 },
         "vatCode": { "type": "string", "maxLength": 60 },
@@ -146,3 +150,4 @@
     }
   }
 }
+

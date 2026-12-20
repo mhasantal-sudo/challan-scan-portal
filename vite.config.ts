@@ -22,7 +22,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const rootDir = import.meta.dirname;
+          const rootDir = path.resolve(__dirname);
           const distDir = path.resolve(rootDir, 'dist');
           const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
@@ -43,9 +43,15 @@ export default defineConfig(() => {
         },
       },
     ],
+    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
+    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
+    optimizeDeps: {
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+    },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(import.meta.dirname, '.'),
+        '@': path.resolve(__dirname, '.'),
       },
     },
     server: {

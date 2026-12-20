@@ -1181,6 +1181,25 @@ export default function App() {
           </div>
         )}
 
+        {activeTab !== 'settings' &&
+          !settings.spreadsheetId?.trim() &&
+          !settings.gasWebAppUrl?.trim() && (
+            <div className="no-print mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-900">
+              <span>
+                এই অ্যাপটি এখনো কোনো নতুন Google Sheet-এর সাথে লিঙ্ক করা হয়নি। নিজস্ব শিট লিঙ্ক করলে সব চালান লজিক আলাদাভাবে সেই শিটে কাজ করবে।
+              </span>
+              {hasPerm('settings') && (
+                <button
+                  type="button"
+                  onClick={() => switchTab('settings', 'sync')}
+                  className="rounded-xl bg-rose-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-800 transition-colors cursor-pointer"
+                >
+                  শিট লিঙ্ক করুন
+                </button>
+              )}
+            </div>
+          )}
+
         {!(activeTab === 'scan' && isFocusedScanMode) && (
           <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
             <h1 className="text-base font-bold text-slate-900 sm:text-lg">
@@ -1372,6 +1391,7 @@ export default function App() {
     </div>
   );
 }
+
 
 
 

@@ -34,6 +34,10 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
     function isValidWorkspace(data) {
       return data.keys().hasAll(['ownerId', 'officeTitle', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -112,6 +116,10 @@ service cloud.firestore {
           'licenseNo',
           'expectedAmount',
           'expectedTaxAmount',
+          'expectedAmountManual',
+          'expectedTaxAmountManual',
+          'quantityManual',
+          'rateManual',
           'new37Code',
           'taxCode',
           'vatCode',
@@ -169,6 +177,10 @@ service cloud.firestore {
         && isOptStr(data, 'licenseNo', 120)
         && isOptStr(data, 'expectedAmount', 40)
         && isOptStr(data, 'expectedTaxAmount', 40)
+        && isOptBool(data, 'expectedAmountManual')
+        && isOptBool(data, 'expectedTaxAmountManual')
+        && isOptBool(data, 'quantityManual')
+        && isOptBool(data, 'rateManual')
         && isOptStr(data, 'new37Code', 60)
         && isOptStr(data, 'taxCode', 60)
         && isOptStr(data, 'vatCode', 60)
@@ -271,6 +283,10 @@ service cloud.firestore {
             'licenseNo',
             'expectedAmount',
             'expectedTaxAmount',
+            'expectedAmountManual',
+            'expectedTaxAmountManual',
+            'quantityManual',
+            'rateManual',
             'new37Code',
             'taxCode',
             'vatCode',
@@ -297,3 +313,4 @@ service cloud.firestore {
     }
   }
 }
+

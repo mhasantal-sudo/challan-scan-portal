@@ -7,8 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import {
   buildSourceBundleText,
   buildSourceZipBuffer,
-  collectGitHubPushEntries,
-  type GithubPushMode,
+  splitSourceFilesIntoTwoParts,
 } from './sourceArchiveHelper.ts';
 import type {
   AppSettings,
@@ -146,12 +145,14 @@ function getDefaultSeedUsers(): StoredUser[] {
       id: 'usr-admin-1',
       userId: 'admin',
       name: 'উপজেলা খাদ্য নিয়ন্ত্রক (সুপার এডমিন)',
-      email: 'foodchannelregister@gmail.com',
+      email: 'ucfstock@gmail.com',
       role: 'admin',
       permissions: { ...FULL_ADMIN_PERMISSIONS },
       active: true,
       createdAt: now,
-      passwordHash: hashPassword('ChallanAdmin#2026'),
+      passwordHash: hashPassword(
+        process.env.ADMIN_PASSCODE || 'ChallanAdmin#2026'
+      ),
     },
     {
       id: 'usr-operator-1',
@@ -162,7 +163,9 @@ function getDefaultSeedUsers(): StoredUser[] {
       permissions: { ...DEFAULT_OPERATOR_PERMISSIONS },
       active: true,
       createdAt: now,
-      passwordHash: hashPassword('Operator#2026'),
+      passwordHash: hashPassword(
+        process.env.OPERATOR_PASSCODE || 'Operator#2026'
+      ),
     },
   ];
 }
@@ -2136,17 +2139,37 @@ async function startServer() {
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (origin) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader(
-        'Access-Control-Allow-Methods',
-        'GET,POST,PUT,DELETE,OPTIONS'
-      );
-      res.setHeader(
-        'Access-Control-Allow-Headers',
-        'Content-Type, Authorization'
-      );
+      let allowOrigin = false;
+      try {
+        const parsedOrigin = new URL(origin);
+        const configuredAppUrl = process.env.APP_URL
+          ? new URL(process.env.APP_URL).origin
+          : '';
+        if (
+          origin === configuredAppUrl ||
+          parsedOrigin.hostname === 'localhost' ||
+          parsedOrigin.hostname === '127.0.0.1' ||
+          parsedOrigin.hostname === req.hostname ||
+          parsedOrigin.hostname.endsWith('.run.app')
+        ) {
+          allowOrigin = true;
+        }
+      } catch {
+        allowOrigin = false;
+      }
+      if (allowOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader(
+          'Access-Control-Allow-Methods',
+          'GET,POST,PUT,DELETE,OPTIONS'
+        );
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization'
+        );
+      }
     }
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
@@ -2566,22 +2589,32 @@ async function startServer() {
       const action = String(req.body?.action || 'syncAll').trim();
       const payload = req.body?.payload ?? {};
 
+      let parsedGasUrl: URL;
+      try {
+        parsedGasUrl = new URL(url);
+      } catch {
+        throw new Error(
+          'সঠিক Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec) দিন।'
+        );
+      }
       if (
-        !url.startsWith('https://script.google.com/') &&
-        !url.startsWith('https://script.googleusercontent.com/')
+        parsedGasUrl.protocol !== 'https:' ||
+        (parsedGasUrl.hostname !== 'script.google.com' &&
+          parsedGasUrl.hostname !== 'script.googleusercontent.com')
       ) {
         throw new Error(
           'সঠিক Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec) দিন।'
         );
       }
-      if (/\/dev(\?|$)/i.test(url)) {
+      if (/\/dev(\?|$)/i.test(parsedGasUrl.pathname)) {
         throw new Error(
           'আপনি টেস্ট (/dev) লিংক দিয়েছেন। Deploy > New deployment > Web app থেকে পাওয়া .../exec লিংকটি বসান।'
         );
       }
       if (
-        url.includes('script.google.com') &&
-        (!url.includes('/macros/s/') || /\/edit(\?|$|#)/i.test(url))
+        parsedGasUrl.hostname === 'script.google.com' &&
+        (!parsedGasUrl.pathname.includes('/macros/s/') ||
+          /\/edit(\?|$|#)/i.test(parsedGasUrl.pathname))
       ) {
         throw new Error(
           'এটি এডিটর/হোম লিংক — Web App URL নয়। Deploy > Web app থেকে পাওয়া https://script.google.com/macros/s/.../exec লিংকটি কপি করে বসান।'
@@ -5045,9 +5078,16 @@ async function startServer() {
     }
   });
 
-  type ExportKind = 'source-zip' | 'source-bundle' | 'full-backup';
+  type ExportKind =
+    | 'source-zip'
+    | 'source-zip-part1'
+    | 'source-zip-part2'
+    | 'source-bundle'
+    | 'full-backup';
   const ALLOWED_EXPORT_KINDS = new Set<ExportKind>([
     'source-zip',
+    'source-zip-part1',
+    'source-zip-part2',
     'source-bundle',
     'full-backup',
   ]);
@@ -5087,12 +5127,28 @@ async function startServer() {
 
   function sendExportPayload(res: Response, kind: ExportKind): void {
     const rootDir = process.cwd();
-    if (kind === 'source-zip') {
-      const zipBuffer = buildSourceZipBuffer(rootDir);
+    if (
+      kind === 'source-zip' ||
+      kind === 'source-zip-part1' ||
+      kind === 'source-zip-part2'
+    ) {
+      const partKey =
+        kind === 'source-zip-part1'
+          ? 'part1'
+          : kind === 'source-zip-part2'
+            ? 'part2'
+            : 'all';
+      const zipBuffer = buildSourceZipBuffer(rootDir, partKey);
+      const fileName =
+        partKey === 'part1'
+          ? 'Challan_Portal_Source_Part1.zip'
+          : partKey === 'part2'
+            ? 'Challan_Portal_Source_Part2.zip'
+            : 'Challan_Portal_GitHub_Source.zip';
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader(
         'Content-Disposition',
-        'attachment; filename="Challan_Portal_GitHub_Source.zip"'
+        `attachment; filename="${fileName}"`
       );
       res.setHeader('Content-Length', String(zipBuffer.length));
       res.send(zipBuffer);
@@ -5117,10 +5173,17 @@ async function startServer() {
     res.send(backupJson);
   }
 
-  // Full App Source Code ZIP Download for GitHub & Capacitor APK
-  app.get('/api/export/source-zip', requirePermission('settings'), (_req, res) => {
+  // Full or Split App Source Code ZIP Download for GitHub & Capacitor APK
+  app.get('/api/export/source-zip', requirePermission('settings'), (req, res) => {
     try {
-      sendExportPayload(res, 'source-zip');
+      const partParam = String(req.query?.part || '').trim();
+      const kind: ExportKind =
+        partParam === '1'
+          ? 'source-zip-part1'
+          : partParam === '2'
+            ? 'source-zip-part2'
+            : 'source-zip';
+      sendExportPayload(res, kind);
     } catch (error) {
       res.status(500).json({
         success: false,
@@ -5229,865 +5292,605 @@ async function startServer() {
     }
   });
 
-  // =========================================================================
-  // Direct GitHub Push & Android APK Build Triggers (Token-Based Server Proxy)
-  // =========================================================================
-  const GITHUB_OWNER_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
-  const GITHUB_REPO_RE = /^[a-zA-Z0-9._-]{1,100}$/;
-  const GITHUB_BRANCH_RE = /^[a-zA-Z0-9._/-]{1,100}$/;
+  // ======================== GITHUB DIRECT TWO-PART PUSH ========================
+  const ALLOWED_WORKFLOW_PATHS = new Set([
+    '.github/workflows/build-apk.yml',
+    '.github/workflows/extract-zip.yml',
+  ]);
+  const SAFE_GH_NAME_RE = /^[a-zA-Z0-9._-]+$/;
+  const SAFE_GH_BRANCH_RE = /^[a-zA-Z0-9._/-]+$/;
 
-  function validateGithubToken(rawToken: unknown): string {
-    const token = String(rawToken || '').trim();
-    if (!token || token.length < 10 || token.length > 320 || /\s/.test(token)) {
-      throw new Error('সঠিক GitHub Personal Access Token দিন।');
+  function validateGithubToken(raw: unknown): string {
+    const token = String(raw || '').trim();
+    if (!token || token.length > 300 || /[\s\r\n]/.test(token)) {
+      throw new Error('সঠিক GitHub Personal Access Token (PAT) দিন।');
     }
     return token;
   }
 
-  function parseOwnerRepoBranchInput(
-    rawOwner: unknown,
-    rawRepo: unknown,
-    rawBranch: unknown,
-    fallbackOwner = ''
-  ): { owner: string; repo: string; branch: string } {
-    let owner = String(rawOwner || '').trim();
-    let repo = String(rawRepo || '').trim();
-    const branch = String(rawBranch || 'main').trim() || 'main';
+  function parseGithubRepoInput(
+    rawInput: unknown,
+    fallbackOwner: string
+  ): { owner: string; repo: string } {
+    const raw = String(rawInput || '').trim();
+    if (!raw) {
+      throw new Error('GitHub রিপোজিটরি নাম বা লিংক দিন।');
+    }
+    let owner = fallbackOwner;
+    let repo = raw;
 
-    // Support pasting full GitHub URL or "owner/repo" into repo field
-    const urlMatch = repo.match(
-      /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?$/i
-    );
-    if (urlMatch) {
-      owner = urlMatch[1];
-      repo = urlMatch[2];
-    } else if (repo.includes('/')) {
-      const parts = repo.split('/').filter(Boolean);
-      if (parts.length >= 2) {
-        owner = parts[0];
-        repo = parts[1].replace(/\.git$/i, '');
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      let parsed: URL;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        throw new Error('সঠিক GitHub রিপোজিটরি URL দিন।');
       }
-    }
-    repo = repo.replace(/\.git$/i, '');
-    if (!owner) {
-      owner = fallbackOwner.trim();
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.hostname !== 'github.com'
+      ) {
+        throw new Error('শুধুমাত্র https://github.com/<owner>/<repo> লিংক গ্রহণযোগ্য।');
+      }
+      const segs = parsed.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (segs.length < 2) {
+        throw new Error('GitHub লিংকে ইউজারনেম ও রিপোজিটরি নাম থাকতে হবে।');
+      }
+      owner = segs[0];
+      repo = segs[1].replace(/\.git$/i, '');
+    } else if (raw.includes('/')) {
+      const segs = raw
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (segs.length !== 2) {
+        throw new Error('রিপোজিটরি ফরম্যাট হবে: owner/repo অথবা repo-name।');
+      }
+      owner = segs[0];
+      repo = segs[1].replace(/\.git$/i, '');
+    } else {
+      repo = raw.replace(/\.git$/i, '');
     }
 
-    if (!GITHUB_OWNER_RE.test(owner)) {
-      throw new Error('সঠিক GitHub Username / Owner দিন।');
-    }
-    if (!GITHUB_REPO_RE.test(repo) || repo === '.' || repo === '..') {
-      throw new Error('সঠিক GitHub Repository নাম দিন।');
-    }
     if (
-      !GITHUB_BRANCH_RE.test(branch) ||
-      branch.includes('..') ||
-      branch.startsWith('/') ||
-      branch.endsWith('/') ||
-      branch.includes('//')
+      !SAFE_GH_NAME_RE.test(owner) ||
+      !SAFE_GH_NAME_RE.test(repo) ||
+      owner === '.' ||
+      owner === '..' ||
+      repo === '.' ||
+      repo === '..'
     ) {
-      throw new Error('সঠিক Branch নাম দিন (যেমন main)।');
+      throw new Error('রিপোজিটরি বা মালিকের নামটি অবৈধ।');
     }
-    return { owner, repo, branch };
+    return { owner, repo };
   }
 
-  async function resolveOwnerRepoBranchWithToken(
-    token: string,
-    rawOwner: unknown,
-    rawRepo: unknown,
-    rawBranch: unknown
-  ): Promise<{ owner: string; repo: string; branch: string; authLogin?: string }> {
-    const repoText = String(rawRepo || '').trim();
-    const ownerText = String(rawOwner || '').trim();
-    const needsFallback =
-      !ownerText &&
-      !repoText.includes('/') &&
-      !/^https?:\/\//i.test(repoText);
-
-    if (!needsFallback) {
-      return parseOwnerRepoBranchInput(rawOwner, rawRepo, rawBranch);
-    }
-
-    const userRes = await githubApiRequest<{ login: string }>('/user', token);
-    if (!userRes.ok || !userRes.data?.login) {
-      throw new Error(formatGithubError(userRes.status, userRes.data));
-    }
-    const resolved = parseOwnerRepoBranchInput(
-      rawOwner,
-      rawRepo,
-      rawBranch,
-      userRes.data.login
-    );
-    return { ...resolved, authLogin: userRes.data.login };
-  }
-
-  async function githubApiRequest<T = unknown>(
+  async function githubApiRequest<T>(
     apiPath: string,
     token: string,
-    init: RequestInit = {}
-  ): Promise<{ status: number; ok: boolean; data: T; scopes: string[] }> {
-    const cleanPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
-    const headers = new Headers(init.headers || {});
-    headers.set('Authorization', `Bearer ${token}`);
-    headers.set('Accept', 'application/vnd.github+json');
-    headers.set('X-GitHub-Api-Version', '2022-11-28');
-    headers.set('User-Agent', 'Challan-Scan-Portal');
-    if (init.body && !headers.has('Content-Type')) {
-      headers.set('Content-Type', 'application/json');
-    }
-
-    const res = await fetch(`https://api.github.com${cleanPath}`, {
-      ...init,
-      headers,
-      signal: AbortSignal.timeout(25000),
-    });
-    const scopesHeader = res.headers.get('x-oauth-scopes') || '';
-    const scopes = scopesHeader
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const text = await res.text();
-    let parsed: unknown = {};
-    if (text) {
+    options: { method?: string; body?: unknown } = {}
+  ): Promise<{ ok: boolean; status: number; data: T; text: string }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const res = await fetch(`https://api.github.com${apiPath}`, {
+        method: options.method || 'GET',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Challan-Scan-Portal',
+          ...(options.body !== undefined
+            ? { 'Content-Type': 'application/json' }
+            : {}),
+        },
+        body:
+          options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+      const text = await res.text();
+      let data = {} as T;
       try {
-        parsed = JSON.parse(text);
+        data = (text ? JSON.parse(text) : {}) as T;
       } catch {
-        parsed = { message: text };
+        data = {} as T;
+      }
+      return { ok: res.ok, status: res.status, data, text };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function formatGithubErrorMessage(
+    status: number,
+    fallbackMsg: string,
+    includesWorkflow: boolean
+  ): string {
+    if (status === 401) {
+      return 'GitHub টোকেনটি সঠিক নয় অথবা মেয়াদ শেষ হয়ে গেছে।';
+    }
+    if (status === 403 || status === 422) {
+      if (includesWorkflow && /workflow/i.test(fallbackMsg)) {
+        return 'এই GitHub টোকেনে "workflow" অনুমতি নেই! নতুন টোকেন তৈরি করার সময় repo ও workflow দুটোতেই টিক দিন।';
+      }
+      if (status === 403) {
+        return 'GitHub অনুমতি প্রত্যাখ্যান করেছে (repo/workflow scope বা রেট লিমিট যাচাই করুন)।';
       }
     }
-    return {
-      status: res.status,
-      ok: res.ok,
-      data: parsed as T,
-      scopes,
-    };
+    return fallbackMsg || `GitHub API ত্রুটি (${status})।`;
   }
 
-  function formatGithubError(status: number, data: unknown): string {
-    const rawMsg =
-      data && typeof data === 'object' && 'message' in data
-        ? String((data as { message?: string }).message || '')
-        : '';
-    const low = rawMsg.toLowerCase();
-    if (status === 401) {
-      return 'GitHub Token সঠিক নয় বা মেয়াদ শেষ হয়েছে।';
-    }
-    if (
-      low.includes('workflow') &&
-      (status === 403 || status === 422 || low.includes('refusing'))
-    ) {
-      return 'আপনার GitHub Token-এ "workflow" পারমিশন নেই! Token তৈরি করার সময় "repo" ও "workflow" উভয়ই সিলেক্ট করুন (Fine-grained Token হলে Contents + Workflows: Read & Write দিন)।';
-    }
-    if (status === 403 && low.includes('rate limit')) {
-      return 'GitHub API রেট লিমিট পূর্ণ হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
-    }
-    if (status === 403) {
-      return `GitHub অনুমতি পাওয়া যায়নি (403): ${rawMsg || 'Token স্কোপ যাচাই করুন।'}`;
-    }
-    if (status === 404) {
-      return 'GitHub রিপোজিটরি, ব্রাঞ্চ বা ওয়ার্কফ্লো পাওয়া যায়নি।';
-    }
-    return rawMsg || `GitHub API ত্রুটি (${status})`;
-  }
-
-  const sleepMs = (ms: number) =>
-    new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-  app.post(
-    '/api/github/verify',
+  app.get(
+    '/api/github/parts-summary',
     requirePermission('settings'),
-    async (req, res) => {
+    (_req, res) => {
       try {
-        const token = validateGithubToken(req.body?.token);
-        const userRes = await githubApiRequest<{
-          login: string;
-          name?: string;
-          avatar_url?: string;
-        }>('/user', token);
-        if (!userRes.ok) {
-          res.status(userRes.status === 401 ? 401 : 400).json({
-            success: false,
-            message: formatGithubError(userRes.status, userRes.data),
-          });
-          return;
-        }
-
-        const reposRes = await githubApiRequest<
-          Array<{
-            name: string;
-            full_name: string;
-            default_branch: string;
-            private: boolean;
-            html_url: string;
-            owner: { login: string };
-          }>
-        >(
-          '/user/repos?sort=updated&per_page=30&affiliation=owner,collaborator',
-          token
-        );
-
-        const scopes = userRes.scopes;
-        const isClassicToken =
-          token.startsWith('ghp_') || scopes.length > 0;
-        const hasWorkflowScope = !isClassicToken
-          ? true
-          : scopes.includes('workflow');
-
+        const rootDir = process.cwd();
+        const split = splitSourceFilesIntoTwoParts(rootDir);
         res.json({
           success: true,
-          login: userRes.data.login,
-          name: userRes.data.name || userRes.data.login,
-          avatarUrl: userRes.data.avatar_url || '',
-          scopes,
-          isClassicToken,
-          hasWorkflowScope,
-          repos: reposRes.ok
-            ? reposRes.data.map((r) => ({
-                name: r.name,
-                fullName: r.full_name,
-                owner: r.owner?.login || userRes.data.login,
-                defaultBranch: r.default_branch || 'main',
-                private: Boolean(r.private),
-                htmlUrl: r.html_url,
-              }))
-            : [],
+          summary: {
+            totalCount: split.all.length,
+            totalBytes: split.totalBytes,
+            part1Count: split.part1.length,
+            part1Bytes: split.part1Bytes,
+            part2Count: split.part2.length,
+            part2Bytes: split.part2Bytes,
+            part1Preview: split.part1.slice(0, 6),
+            part2Preview: split.part2.slice(0, 6),
+          },
         });
-      } catch (error) {
-        res.status(400).json({
+      } catch (err) {
+        res.status(500).json({
           success: false,
           message:
-            error instanceof Error
-              ? error.message
-              : 'GitHub Token যাচাই করা যায়নি।',
+            err instanceof Error
+              ? err.message
+              : 'ফাইল তালিকা তৈরি করা যায়নি।',
         });
       }
     }
   );
 
-  app.post(
-    '/api/github/push',
-    requirePermission('settings'),
-    async (req, res) => {
-      try {
-        const token = validateGithubToken(req.body?.token);
-        const resolvedTarget = await resolveOwnerRepoBranchWithToken(
-          token,
-          req.body?.owner,
-          req.body?.repo,
-          req.body?.branch
-        );
-        const { owner, repo, branch } = resolvedTarget;
-        const rawMode = String(req.body?.pushMode || 'direct-source').trim();
-        const pushMode: GithubPushMode =
-          rawMode === 'zip-and-workflow' ||
-          rawMode === 'source-and-zip' ||
-          rawMode === 'web-source-only'
-            ? rawMode
-            : 'direct-source';
-        const createIfMissing = Boolean(req.body?.createIfMissing);
-        const isPrivate = Boolean(req.body?.isPrivate);
-        const triggerApkBuild =
-          req.body?.triggerApkBuild !== false &&
-          (pushMode === 'direct-source' || pushMode === 'source-and-zip');
-        const commitMessage =
-          String(req.body?.commitMessage || '')
-            .replace(/[\r\n]+/g, ' ')
-            .trim()
-            .slice(0, 180) ||
-          (pushMode === 'zip-and-workflow'
-            ? 'Push source ZIP and APK workflows'
-            : 'Update Challan Scan web & Android source');
-        const appUrl = String(req.body?.appUrl || '').trim();
+  app.post('/api/github/verify', requirePermission('settings'), async (req, res) => {
+    try {
+      const token = validateGithubToken(req.body?.token);
+      const userRes = await githubApiRequest<{ login?: string; message?: string }>(
+        '/user',
+        token
+      );
+      if (!userRes.ok || !userRes.data?.login) {
+        res.status(userRes.status || 401).json({
+          success: false,
+          message: formatGithubErrorMessage(
+            userRes.status,
+            userRes.data?.message || 'টোকেন যাচাই করা যায়নি।',
+            false
+          ),
+        });
+        return;
+      }
 
-        // 1. Verify authenticated user & target repository
-        let authLogin = resolvedTarget.authLogin || '';
-        if (!authLogin) {
-          const userRes = await githubApiRequest<{ login: string }>(
-            '/user',
-            token
-          );
-          if (!userRes.ok) {
-            res.status(401).json({
-              success: false,
-              message: formatGithubError(userRes.status, userRes.data),
-            });
-            return;
-          }
-          authLogin = userRes.data.login;
-        }
+      const reposRes = await githubApiRequest<
+        Array<{
+          name?: string;
+          full_name?: string;
+          private?: boolean;
+          default_branch?: string;
+          html_url?: string;
+        }>
+      >('/user/repos?per_page=100&sort=updated', token);
 
-        let repoRes = await githubApiRequest<{
-          full_name: string;
-          default_branch: string;
-          html_url: string;
-          private: boolean;
-        }>(`/repos/${owner}/${repo}`, token);
+      const repos =
+        reposRes.ok && Array.isArray(reposRes.data)
+          ? reposRes.data.map((r) => ({
+              name: String(r.name || ''),
+              fullName: String(r.full_name || ''),
+              private: Boolean(r.private),
+              defaultBranch: String(r.default_branch || 'main'),
+              htmlUrl: String(r.html_url || ''),
+            }))
+          : [];
 
-        let repoCreated = false;
-        if (repoRes.status === 404) {
-          if (!createIfMissing) {
-            res.status(404).json({
-              success: false,
-              message: `রিপোজিটরি (${owner}/${repo}) পাওয়া যায়নি। নতুন তৈরি করতে "রিপোজিটরি না থাকলে স্বয়ংক্রিয়ভাবে তৈরি করো" অপশনটি চালু করুন।`,
-            });
-            return;
-          }
-          const isPersonalOwner =
-            owner.toLowerCase() === authLogin.toLowerCase();
-          const createEndpoint = isPersonalOwner
-            ? '/user/repos'
-            : `/orgs/${owner}/repos`;
-          const createRes = await githubApiRequest<{
-            full_name: string;
-            default_branch: string;
-            html_url: string;
-            private: boolean;
-          }>(createEndpoint, token, {
-            method: 'POST',
-            body: JSON.stringify({
-              name: repo,
-              private: isPrivate,
-              auto_init: true,
-              description: 'Challan QR Scanner & Register Portal',
-            }),
-          });
-          if (!createRes.ok) {
-            res.status(400).json({
-              success: false,
-              message: formatGithubError(createRes.status, createRes.data),
-            });
-            return;
-          }
-          repoRes = createRes;
-          repoCreated = true;
-          await sleepMs(1000);
-        } else if (!repoRes.ok) {
-          res.status(400).json({
+      res.json({
+        success: true,
+        login: userRes.data.login,
+        repos,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        message:
+          err instanceof Error ? err.message : 'GitHub টোকেন যাচাই ব্যর্থ হয়েছে।',
+      });
+    }
+  });
+
+  app.post('/api/github/push', requirePermission('settings'), async (req, res) => {
+    try {
+      const token = validateGithubToken(req.body?.token);
+      const branch = String(req.body?.branch || 'main').trim() || 'main';
+      if (
+        !SAFE_GH_BRANCH_RE.test(branch) ||
+        branch.includes('..') ||
+        branch.startsWith('/') ||
+        branch.endsWith('/')
+      ) {
+        throw new Error('সঠিক Branch নাম দিন (যেমন: main)।');
+      }
+
+      const target = String(req.body?.target || '').trim();
+      const allowedTargets = new Set([
+        'web_only',
+        'web_part1',
+        'web_part2',
+        'workflows_only',
+        'full',
+        'zip_with_workflows',
+      ]);
+      if (!allowedTargets.has(target)) {
+        throw new Error('অবৈধ পুশ মোড নির্বাচন করা হয়েছে।');
+      }
+
+      const autoCreateRepo = Boolean(req.body?.autoCreateRepo);
+      const isPrivate = Boolean(req.body?.isPrivate);
+      const commitMessage =
+        String(req.body?.commitMessage || '').trim().slice(0, 200) ||
+        'Update Challan Scan Portal';
+
+      const userRes = await githubApiRequest<{ login?: string; message?: string }>(
+        '/user',
+        token
+      );
+      if (!userRes.ok || !userRes.data?.login) {
+        res.status(401).json({
+          success: false,
+          message: formatGithubErrorMessage(
+            userRes.status,
+            userRes.data?.message || 'GitHub টোকেন যাচাই ব্যর্থ হয়েছে।',
+            false
+          ),
+        });
+        return;
+      }
+
+      const { owner, repo } = parseGithubRepoInput(
+        req.body?.repo,
+        userRes.data.login
+      );
+      const repoApiBase = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
+      // Check repository existence or create if allowed
+      let repoRes = await githubApiRequest<{
+        html_url?: string;
+        default_branch?: string;
+        message?: string;
+      }>(repoApiBase, token);
+
+      if (repoRes.status === 404 && autoCreateRepo) {
+        if (owner.toLowerCase() !== userRes.data.login.toLowerCase()) {
+          res.status(404).json({
             success: false,
-            message: formatGithubError(repoRes.status, repoRes.data),
+            message: `রিপোজিটরি "${owner}/${repo}" পাওয়া যায়নি। স্বয়ংক্রিয়ভাবে তৈরি করতে শুধুমাত্র আপনার নিজের রিপো নাম লিখুন।`,
           });
           return;
         }
-
-        // 2. Resolve target branch head commit (bootstrapping empty repo if needed)
-        const refPath = `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(
-          branch
-        )}`;
-        let refRes = await githubApiRequest<{
-          object?: { sha?: string };
-        }>(refPath, token);
-
-        if (repoCreated && !refRes.ok) {
-          for (let attempt = 0; attempt < 3 && !refRes.ok; attempt++) {
-            await sleepMs(600);
-            refRes = await githubApiRequest<{ object?: { sha?: string } }>(
-              refPath,
-              token
-            );
-          }
-        }
-
-        let baseCommitSha = refRes.ok ? refRes.data.object?.sha || '' : '';
-
-        if (!baseCommitSha) {
-          // Try repo default branch first if branch differs
-          const defBranch = repoRes.data.default_branch || 'main';
-          if (defBranch !== branch) {
-            const defRef = await githubApiRequest<{
-              object?: { sha?: string };
-            }>(
-              `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(
-                defBranch
-              )}`,
-              token
-            );
-            if (defRef.ok && defRef.data.object?.sha) {
-              const createRefRes = await githubApiRequest<{
-                object?: { sha?: string };
-              }>(`/repos/${owner}/${repo}/git/refs`, token, {
-                method: 'POST',
-                body: JSON.stringify({
-                  ref: `refs/heads/${branch}`,
-                  sha: defRef.data.object.sha,
-                }),
-              });
-              if (createRefRes.ok && createRefRes.data.object?.sha) {
-                baseCommitSha = createRefRes.data.object.sha;
-              }
-            }
-          }
-        }
-
-        if (!baseCommitSha) {
-          // Repo is completely empty (0 commits) — bootstrap with README.md
-          const initRes = await githubApiRequest<{
-            commit?: { sha?: string };
-          }>(`/repos/${owner}/${repo}/contents/README.md`, token, {
-            method: 'PUT',
-            body: JSON.stringify({
-              message: 'Initialize repository',
-              content: Buffer.from(
-                `# ${repo}\n\nChallan QR Scanner & Register Portal\n`,
-                'utf8'
-              ).toString('base64'),
-              branch,
-            }),
-          });
-          if (!initRes.ok) {
-            res.status(400).json({
-              success: false,
-              message: formatGithubError(initRes.status, initRes.data),
-            });
-            return;
-          }
-          baseCommitSha = initRes.data.commit?.sha || '';
-          if (!baseCommitSha) {
-            await sleepMs(600);
-            const afterInitRef = await githubApiRequest<{
-              object?: { sha?: string };
-            }>(refPath, token);
-            baseCommitSha = afterInitRef.data.object?.sha || '';
-          }
-        }
-
-        if (!baseCommitSha) {
-          res.status(500).json({
+        const createRes = await githubApiRequest<{
+          html_url?: string;
+          default_branch?: string;
+          message?: string;
+        }>('/user/repos', token, {
+          method: 'POST',
+          body: {
+            name: repo,
+            private: isPrivate,
+            auto_init: true,
+            description: 'Challan QR Scanner & Register Portal',
+          },
+        });
+        if (!createRes.ok) {
+          res.status(createRes.status || 400).json({
             success: false,
-            message: 'টার্গেট ব্রাঞ্চের বেস কমিট তৈরি করা যায়নি।',
-          });
-          return;
-        }
-
-        const commitInfoRes = await githubApiRequest<{
-          tree?: { sha?: string };
-        }>(`/repos/${owner}/${repo}/git/commits/${baseCommitSha}`, token);
-        if (!commitInfoRes.ok || !commitInfoRes.data.tree?.sha) {
-          res.status(400).json({
-            success: false,
-            message: formatGithubError(
-              commitInfoRes.status,
-              commitInfoRes.data
+            message: formatGithubErrorMessage(
+              createRes.status,
+              createRes.data?.message || 'নতুন GitHub রিপোজিটরি তৈরি করা যায়নি।',
+              false
             ),
           });
           return;
         }
-        const baseTreeSha = commitInfoRes.data.tree.sha;
-
-        // Clean up stale root-level .zip files when pushing unzipped source directly
-        const staleDeletions: Array<{
-          path: string;
-          mode: '100644';
-          type: 'blob';
-          sha: null;
-        }> = [];
-        let cleanedZipCount = 0;
-        if (pushMode === 'direct-source' || pushMode === 'web-source-only') {
-          const existingTreeRes = await githubApiRequest<{
-            tree?: Array<{ path: string; type: string }>;
-          }>(`/repos/${owner}/${repo}/git/trees/${baseTreeSha}`, token);
-          if (existingTreeRes.ok && Array.isArray(existingTreeRes.data.tree)) {
-            for (const item of existingTreeRes.data.tree) {
-              if (item.type === 'blob' && /\.zip$/i.test(item.path)) {
-                staleDeletions.push({
-                  path: item.path,
-                  mode: '100644',
-                  type: 'blob',
-                  sha: null,
-                });
-                cleanedZipCount++;
-              }
-            }
-          }
-        }
-
-        // 3. Collect files & upload blobs concurrently (batch size 6)
-        const entries = await collectGitHubPushEntries(process.cwd(), {
-          pushMode,
-          appUrl,
-        });
-
-        const treeItems: Array<{
-          path: string;
-          mode: '100644';
-          type: 'blob';
-          sha: string | null;
-        }> = new Array(entries.length);
-
-        let cursor = 0;
-        const concurrency = Math.min(6, entries.length);
-        const uploadWorker = async () => {
-          while (cursor < entries.length) {
-            const idx = cursor++;
-            const item = entries[idx];
-            const blobRes = await githubApiRequest<{ sha?: string }>(
-              `/repos/${owner}/${repo}/git/blobs`,
-              token,
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  content: item.data.toString('base64'),
-                  encoding: 'base64',
-                }),
-              }
-            );
-            if (!blobRes.ok || !blobRes.data.sha) {
-              throw new Error(
-                `${item.path}: ${formatGithubError(blobRes.status, blobRes.data)}`
-              );
-            }
-            treeItems[idx] = {
-              path: item.path,
-              mode: '100644',
-              type: 'blob',
-              sha: blobRes.data.sha,
-            };
-          }
-        };
-
-        await Promise.all(
-          Array.from({ length: concurrency }, () => uploadWorker())
-        );
-
-        // 4. Create Git Tree -> Commit -> Update Ref
-        const treeRes = await githubApiRequest<{ sha?: string }>(
-          `/repos/${owner}/${repo}/git/trees`,
-          token,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              base_tree: baseTreeSha,
-              tree: [...treeItems, ...staleDeletions],
-            }),
-          }
-        );
-        if (!treeRes.ok || !treeRes.data.sha) {
-          res.status(400).json({
-            success: false,
-            message: formatGithubError(treeRes.status, treeRes.data),
-          });
-          return;
-        }
-
-        const newCommitRes = await githubApiRequest<{
-          sha?: string;
-          html_url?: string;
-        }>(`/repos/${owner}/${repo}/git/commits`, token, {
-          method: 'POST',
-          body: JSON.stringify({
-            message: commitMessage,
-            tree: treeRes.data.sha,
-            parents: [baseCommitSha],
-          }),
-        });
-        if (!newCommitRes.ok || !newCommitRes.data.sha) {
-          res.status(400).json({
-            success: false,
-            message: formatGithubError(newCommitRes.status, newCommitRes.data),
-          });
-          return;
-        }
-
-        const updateRefRes = await githubApiRequest(
-          `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(
-            branch
-          )}`,
-          token,
-          {
-            method: 'PATCH',
-            body: JSON.stringify({
-              sha: newCommitRes.data.sha,
-              force: true,
-            }),
-          }
-        );
-        if (!updateRefRes.ok) {
-          res.status(400).json({
-            success: false,
-            message: formatGithubError(updateRefRes.status, updateRefRes.data),
-          });
-          return;
-        }
-
-        // 5. Trigger Build Android APK workflow if enabled (in direct/source-and-zip mode)
-        let apkBuildTriggered = false;
-        let apkTriggerMessage = '';
-        if (triggerApkBuild) {
-          await sleepMs(1200);
-          let dispRes = await githubApiRequest(
-            `/repos/${owner}/${repo}/actions/workflows/build-apk.yml/dispatches`,
-            token,
-            {
-              method: 'POST',
-              body: JSON.stringify({ ref: branch }),
-            }
-          );
-          if (dispRes.status === 404) {
-            await sleepMs(1600);
-            dispRes = await githubApiRequest(
-              `/repos/${owner}/${repo}/actions/workflows/build-apk.yml/dispatches`,
-              token,
-              {
-                method: 'POST',
-                body: JSON.stringify({ ref: branch }),
-              }
-            );
-          }
-          if (dispRes.ok || dispRes.status === 204) {
-            apkBuildTriggered = true;
-          } else {
-            apkTriggerMessage = formatGithubError(dispRes.status, dispRes.data);
-          }
-        }
-
-        const repoUrl = `https://github.com/${owner}/${repo}`;
-        res.json({
-          success: true,
-          repoCreated,
-          owner,
-          repo,
-          branch,
-          pushMode,
-          fileCount: entries.length,
-          cleanedZipCount,
-          commitSha: newCommitRes.data.sha,
-          commitUrl:
-            newCommitRes.data.html_url ||
-            `${repoUrl}/commit/${newCommitRes.data.sha}`,
-          repoUrl,
-          actionsUrl: `${repoUrl}/actions`,
-          apkBuildTriggered,
-          apkTriggerMessage,
-        });
-      } catch (error) {
-        res.status(400).json({
+        repoRes = createRes;
+      } else if (!repoRes.ok) {
+        res.status(repoRes.status || 400).json({
           success: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : 'GitHub-এ কোড পুশ করা যায়নি।',
+          message: formatGithubErrorMessage(
+            repoRes.status,
+            repoRes.data?.message || 'GitHub রিপোজিটরি লোড করা যায়নি।',
+            false
+          ),
         });
+        return;
       }
-    }
-  );
 
-  app.post(
-    '/api/github/status',
-    requirePermission('settings'),
-    async (req, res) => {
-      try {
-        const token = validateGithubToken(req.body?.token);
-        const { owner, repo, branch } = await resolveOwnerRepoBranchWithToken(
-          token,
-          req.body?.owner,
-          req.body?.repo,
-          req.body?.branch
-        );
-        const triggerRun = Boolean(req.body?.triggerRun);
+      const repoUrl =
+        repoRes.data?.html_url || `https://github.com/${owner}/${repo}`;
 
-        let triggered = false;
-        if (triggerRun) {
-          const dispRes = await githubApiRequest(
-            `/repos/${owner}/${repo}/actions/workflows/build-apk.yml/dispatches`,
-            token,
-            {
-              method: 'POST',
-              body: JSON.stringify({ ref: branch }),
-            }
-          );
-          if (!dispRes.ok && dispRes.status !== 204) {
-            res.status(400).json({
+      // Build files list for this target
+      const rootDir = process.cwd();
+      const filesToPush: Array<{
+        path: string;
+        contentBase64: string;
+      }> = [];
+
+      const split = splitSourceFilesIntoTwoParts(rootDir);
+      const addSourceList = (relPaths: string[]) => {
+        for (const rel of relPaths) {
+          const abs = path.resolve(rootDir, rel);
+          if (!abs.startsWith(rootDir + path.sep)) continue;
+          const buf = fs.readFileSync(abs);
+          filesToPush.push({
+            path: rel.replace(/\\/g, '/'),
+            contentBase64: buf.toString('base64'),
+          });
+        }
+      };
+
+      let includesWorkflow = false;
+      const addWorkflowFiles = () => {
+        const rawList = Array.isArray(req.body?.workflowFiles)
+          ? (req.body.workflowFiles as Array<{ path?: unknown; content?: unknown }>)
+          : [];
+        for (const wf of rawList) {
+          const wfPath = String(wf?.path || '').trim();
+          const wfContent = String(wf?.content || '');
+          if (!ALLOWED_WORKFLOW_PATHS.has(wfPath) || !wfContent.trim()) {
+            continue;
+          }
+          includesWorkflow = true;
+          filesToPush.push({
+            path: wfPath,
+            contentBase64: Buffer.from(wfContent, 'utf8').toString('base64'),
+          });
+        }
+      };
+
+      if (target === 'web_only') {
+        addSourceList(split.all);
+      } else if (target === 'web_part1') {
+        addSourceList(split.part1);
+      } else if (target === 'web_part2') {
+        addSourceList(split.part2);
+      } else if (target === 'workflows_only') {
+        addWorkflowFiles();
+      } else if (target === 'full') {
+        addSourceList(split.all);
+        addWorkflowFiles();
+      } else if (target === 'zip_with_workflows') {
+        const zipBuf = buildSourceZipBuffer(rootDir, 'all');
+        filesToPush.push({
+          path: 'Challan_Portal_GitHub_Source.zip',
+          contentBase64: zipBuf.toString('base64'),
+        });
+        addWorkflowFiles();
+      }
+
+      if (filesToPush.length === 0) {
+        throw new Error('পুশ করার মতো কোনো ফাইল পাওয়া যায়নি।');
+      }
+
+      // Resolve branch ref; if repo is completely empty, initialize README first
+      let refRes = await githubApiRequest<{
+        object?: { sha?: string };
+        message?: string;
+      }>(`${repoApiBase}/git/ref/heads/${encodeURIComponent(branch)}`, token);
+
+      let parentCommitSha = refRes.data?.object?.sha || '';
+      let baseTreeSha = '';
+
+      if (!refRes.ok || !parentCommitSha) {
+        // Fallback: try default branch or initialize empty repo via Contents API
+        const defBranch = repoRes.data?.default_branch || 'main';
+        const defRefRes =
+          defBranch !== branch
+            ? await githubApiRequest<{ object?: { sha?: string } }>(
+                `${repoApiBase}/git/ref/heads/${encodeURIComponent(defBranch)}`,
+                token
+              )
+            : refRes;
+
+        if (defRefRes.ok && defRefRes.data?.object?.sha) {
+          parentCommitSha = defRefRes.data.object.sha;
+        } else {
+          const initRes = await githubApiRequest<{
+            commit?: { sha?: string };
+            message?: string;
+          }>(`${repoApiBase}/contents/README.md`, token, {
+            method: 'PUT',
+            body: {
+              message: 'Initialize repository',
+              branch,
+              content: Buffer.from(
+                '# Challan QR Scanner & Register Portal\n',
+                'utf8'
+              ).toString('base64'),
+            },
+          });
+          if (!initRes.ok) {
+            res.status(initRes.status || 400).json({
               success: false,
-              message: formatGithubError(dispRes.status, dispRes.data),
+              message: formatGithubErrorMessage(
+                initRes.status,
+                initRes.data?.message || 'রিপোজিটরি শুরু করা যায়নি।',
+                false
+              ),
             });
             return;
           }
-          triggered = true;
-          await sleepMs(1000);
+          parentCommitSha = initRes.data?.commit?.sha || '';
+          refRes = await githubApiRequest<{ object?: { sha?: string } }>(
+            `${repoApiBase}/git/ref/heads/${encodeURIComponent(branch)}`,
+            token
+          );
+          if (refRes.ok && refRes.data?.object?.sha) {
+            parentCommitSha = refRes.data.object.sha;
+          }
         }
+      }
 
-        const runsRes = await githubApiRequest<{
-          workflow_runs?: Array<{
-            id: number;
-            name: string;
-            status: string;
-            conclusion: string | null;
-            html_url: string;
-            created_at: string;
-            updated_at: string;
-            head_branch: string;
-          }>;
-        }>(`/repos/${owner}/${repo}/actions/runs?per_page=8`, token);
-
-        if (!runsRes.ok) {
-          res.status(400).json({
-            success: false,
-            message: formatGithubError(runsRes.status, runsRes.data),
-          });
-          return;
+      if (parentCommitSha) {
+        const commitInfo = await githubApiRequest<{
+          tree?: { sha?: string };
+        }>(`${repoApiBase}/git/commits/${parentCommitSha}`, token);
+        if (commitInfo.ok && commitInfo.data?.tree?.sha) {
+          baseTreeSha = commitInfo.data.tree.sha;
         }
+      }
 
-        const runs = runsRes.data.workflow_runs || [];
-        const enrichedRuns = await Promise.all(
-          runs.slice(0, 5).map(async (run) => {
-            let artifacts: Array<{
-              id: number;
-              name: string;
-              sizeInBytes: number;
-            }> = [];
-            let failedStep = '';
-            if (run.status === 'completed' && run.conclusion === 'success') {
-              const artRes = await githubApiRequest<{
-                artifacts?: Array<{
-                  id: number;
-                  name: string;
-                  size_in_bytes: number;
-                }>;
-              }>(`/repos/${owner}/${repo}/actions/runs/${run.id}/artifacts`, token);
-              if (artRes.ok && Array.isArray(artRes.data.artifacts)) {
-                artifacts = artRes.data.artifacts.map((a) => ({
-                  id: a.id,
-                  name: a.name,
-                  sizeInBytes: a.size_in_bytes,
-                }));
-              }
-            } else if (
-              run.status === 'completed' &&
-              run.conclusion &&
-              run.conclusion !== 'success'
-            ) {
-              const jobsRes = await githubApiRequest<{
-                jobs?: Array<{
-                  name: string;
-                  conclusion: string | null;
-                  steps?: Array<{
-                    name: string;
-                    conclusion: string | null;
-                  }>;
-                }>;
-              }>(`/repos/${owner}/${repo}/actions/runs/${run.id}/jobs`, token);
-              if (jobsRes.ok && Array.isArray(jobsRes.data.jobs)) {
-                const failedJob = jobsRes.data.jobs.find(
-                  (j) => j.conclusion && j.conclusion !== 'success'
-                );
-                const badStep = failedJob?.steps?.find(
-                  (s) => s.conclusion && s.conclusion !== 'success' && s.conclusion !== 'skipped'
-                );
-                if (badStep?.name) {
-                  failedStep = badStep.name;
-                } else if (failedJob?.name) {
-                  failedStep = failedJob.name;
-                }
-              }
+      // Upload blobs in small batches
+      const treeEntries: Array<{
+        path: string;
+        mode: '100644';
+        type: 'blob';
+        sha: string;
+      }> = [];
+
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < filesToPush.length; i += BATCH_SIZE) {
+        const slice = filesToPush.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          slice.map(async (f) => {
+            const blobRes = await githubApiRequest<{
+              sha?: string;
+              message?: string;
+            }>(`${repoApiBase}/git/blobs`, token, {
+              method: 'POST',
+              body: {
+                content: f.contentBase64,
+                encoding: 'base64',
+              },
+            });
+            if (!blobRes.ok || !blobRes.data?.sha) {
+              throw new Error(
+                formatGithubErrorMessage(
+                  blobRes.status,
+                  blobRes.data?.message || `ফাইল আপলোড ব্যর্থ: ${f.path}`,
+                  includesWorkflow
+                )
+              );
             }
             return {
-              id: run.id,
-              name: run.name,
-              status: run.status,
-              conclusion: run.conclusion,
-              failedStep,
-              htmlUrl: run.html_url,
-              createdAt: run.created_at,
-              updatedAt: run.updated_at,
-              branch: run.head_branch,
-              artifacts,
+              path: f.path,
+              mode: '100644' as const,
+              type: 'blob' as const,
+              sha: blobRes.data.sha,
             };
           })
         );
-
-        res.json({
-          success: true,
-          triggered,
-          owner,
-          repo,
-          actionsUrl: `https://github.com/${owner}/${repo}/actions`,
-          runs: enrichedRuns,
-        });
-      } catch (error) {
-        res.status(400).json({
-          success: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : 'GitHub Actions স্ট্যাটাস লোড করা যায়নি।',
-        });
+        treeEntries.push(...results);
       }
-    }
-  );
 
-  app.post(
-    '/api/github/artifact',
-    requirePermission('settings'),
-    async (req, res) => {
-      try {
-        const token = validateGithubToken(req.body?.token);
-        const { owner, repo } = await resolveOwnerRepoBranchWithToken(
+      // Create tree
+      const treeRes = await githubApiRequest<{ sha?: string; message?: string }>(
+        `${repoApiBase}/git/trees`,
+        token,
+        {
+          method: 'POST',
+          body: baseTreeSha
+            ? { base_tree: baseTreeSha, tree: treeEntries }
+            : { tree: treeEntries },
+        }
+      );
+      if (!treeRes.ok || !treeRes.data?.sha) {
+        res.status(treeRes.status || 400).json({
+          success: false,
+          message: formatGithubErrorMessage(
+            treeRes.status,
+            treeRes.data?.message || 'Git tree তৈরি করা যায়নি।',
+            includesWorkflow
+          ),
+        });
+        return;
+      }
+
+      // Create commit
+      const newCommitRes = await githubApiRequest<{
+        sha?: string;
+        html_url?: string;
+        message?: string;
+      }>(`${repoApiBase}/git/commits`, token, {
+        method: 'POST',
+        body: {
+          message: commitMessage,
+          tree: treeRes.data.sha,
+          parents: parentCommitSha ? [parentCommitSha] : [],
+        },
+      });
+      if (!newCommitRes.ok || !newCommitRes.data?.sha) {
+        res.status(newCommitRes.status || 400).json({
+          success: false,
+          message: formatGithubErrorMessage(
+            newCommitRes.status,
+            newCommitRes.data?.message || 'Git commit তৈরি করা যায়নি।',
+            includesWorkflow
+          ),
+        });
+        return;
+      }
+
+      // Update or create target branch ref
+      const updateRefRes = await githubApiRequest<{ message?: string }>(
+        `${repoApiBase}/git/refs/heads/${encodeURIComponent(branch)}`,
+        token,
+        {
+          method: 'PATCH',
+          body: { sha: newCommitRes.data.sha, force: false },
+        }
+      );
+      if (!updateRefRes.ok) {
+        const createRefRes = await githubApiRequest<{ message?: string }>(
+          `${repoApiBase}/git/refs`,
           token,
-          req.body?.owner,
-          req.body?.repo,
-          'main'
-        );
-        const artifactId = String(req.body?.artifactId || '').trim();
-        if (!/^\d{1,20}$/.test(artifactId)) {
-          res.status(400).json({
-            success: false,
-            message: 'অবৈধ Artifact ID।',
-          });
-          return;
-        }
-        const safeName =
-          String(req.body?.artifactName || 'Challan-Scan-Android-APK')
-            .replace(/[^a-zA-Z0-9._-]+/g, '_')
-            .slice(0, 80) || 'Challan-Scan-Android-APK';
-
-        const ghRes = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/actions/artifacts/${artifactId}/zip`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              Accept: 'application/vnd.github+json',
-              'X-GitHub-Api-Version': '2022-11-28',
-              'User-Agent': 'Challan-Scan-Portal',
+            method: 'POST',
+            body: {
+              ref: `refs/heads/${branch}`,
+              sha: newCommitRes.data.sha,
             },
-            redirect: 'follow',
-            signal: AbortSignal.timeout(45000),
           }
         );
-
-        if (!ghRes.ok) {
-          const errText = await ghRes.text().catch(() => '');
-          let parsed: unknown = { message: errText };
-          try {
-            parsed = JSON.parse(errText);
-          } catch {
-            // keep text
-          }
-          res.status(400).json({
+        if (!createRefRes.ok) {
+          res.status(createRefRes.status || 400).json({
             success: false,
-            message: formatGithubError(ghRes.status, parsed),
+            message: formatGithubErrorMessage(
+              createRefRes.status,
+              createRefRes.data?.message || 'GitHub branch আপডেট করা যায়নি।',
+              includesWorkflow
+            ),
           });
           return;
         }
-
-        const buf = Buffer.from(await ghRes.arrayBuffer());
-        res.setHeader('Content-Type', 'application/zip');
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename="${safeName}.zip"`
-        );
-        res.setHeader('Content-Length', String(buf.length));
-        res.send(buf);
-      } catch (error) {
-        res.status(400).json({
-          success: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : 'APK ফাইল ডাউনলোড করা যায়নি।',
-        });
       }
+
+      res.json({
+        success: true,
+        fileCount: filesToPush.length,
+        repoUrl,
+        commitUrl:
+          newCommitRes.data.html_url ||
+          `${repoUrl}/commit/${newCommitRes.data.sha}`,
+        message: `সফলভাবে ${filesToPush.length}টি ফাইল "${owner}/${repo}" (${branch})-এ পুশ হয়েছে।`,
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        message:
+          err instanceof Error ? err.message : 'GitHub পুশ ব্যর্থ হয়েছে।',
+      });
     }
-  );
+  });
 
   const httpServer = http.createServer(app);
 
@@ -6196,6 +5999,7 @@ startServer().catch((err) => {
   console.error('Failed to start server:', err);
   process.exit(1);
 });
+
 
 
 

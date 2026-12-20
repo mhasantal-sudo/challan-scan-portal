@@ -51,11 +51,7 @@ import {
 } from '../utils/challan.ts';
 import { apiFetch } from '../utils/api.ts';
 import { saveBlobFile, triggerPrint } from '../utils/nativeExport.ts';
-import {
-  downloadNikoshPdf,
-  warmPdfExporter,
-  type PdfExportProgress,
-} from '../utils/pdfExport.ts';
+import { downloadNikoshPdf, ensureNikoshFontsReady } from '../utils/pdfExport.ts';
 import { A4FitPreview } from './A4FitPreview.tsx';
 
 interface ReportViewProps {
@@ -295,7 +291,6 @@ export function ReportView({
   const [statusText, setStatusText] = useState('');
   const [loading, setLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
-  const [pdfProgress, setPdfProgress] = useState<PdfExportProgress | null>(null);
   const [measuredPages, setMeasuredPages] = useState<FlatRegisterUnit[][] | null>(
     null
   );
@@ -335,13 +330,13 @@ export function ReportView({
 
   useEffect(() => {
     let active = true;
-    void warmPdfExporter(orientation).then(() => {
+    void ensureNikoshFontsReady().then(() => {
       if (active) setFontsReadyTick((n) => n + 1);
     });
     return () => {
       active = false;
     };
-  }, [orientation]);
+  }, []);
 
   const activeKhats = useMemo(() => {
     const list = khats.length > 0 ? khats : DEFAULT_SETTINGS.khats;
@@ -624,12 +619,11 @@ export function ReportView({
   }
 
   async function downloadPdf() {
-    if (!report || pdfLoading) return;
+    if (!report) return;
     const targetEl = printAreaRef.current;
     if (!targetEl) return;
 
     setPdfLoading(true);
-    setPdfProgress(null);
     try {
       const fileTag =
         (appliedMeta?.registerType ?? registerType) === 'grain'
@@ -638,16 +632,12 @@ export function ReportView({
       await downloadNikoshPdf(
         targetEl,
         `${fileTag}_${appliedMeta?.startISO || 'report'}.pdf`,
-        orientation,
-        {
-          onProgress: (p) => setPdfProgress(p),
-        }
+        orientation
       );
     } catch (err) {
       setStatusText(err instanceof Error ? err.message : 'PDF ব্যর্থ।');
     } finally {
       setPdfLoading(false);
-      setPdfProgress(null);
     }
   }
 
@@ -5763,21 +5753,10 @@ export function ReportView({
               onClick={() => void downloadPdf()}
               title="PDF ডাউনলোড (Nikosh)"
               aria-label="PDF ডাউনলোড"
-              className={`flex h-9 sm:h-11 items-center justify-center gap-1 rounded-xl bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-90 cursor-pointer transition-all ${
-                pdfLoading && pdfProgress && pdfProgress.total > 1
-                  ? 'w-auto px-2 sm:px-2.5'
-                  : 'w-8 sm:w-11'
-              }`}
+              className="flex h-9 w-8 sm:h-11 sm:w-11 items-center justify-center rounded-xl bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
             >
               {pdfLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin shrink-0" />
-                  {pdfProgress && pdfProgress.total > 1 && (
-                    <span className="text-[11px] font-extrabold tabular-nums whitespace-nowrap">
-                      {toBengaliDigits(pdfProgress.done)}/{toBengaliDigits(pdfProgress.total)}
-                    </span>
-                  )}
-                </>
+                <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin" />
               ) : (
                 <FileDown className="h-4 w-4 sm:h-5 sm:w-5" />
               )}
@@ -5840,6 +5819,7 @@ export function ReportView({
     </div>
   );
 }
+
 
 
 

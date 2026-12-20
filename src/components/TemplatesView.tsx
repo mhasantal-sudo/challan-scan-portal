@@ -22,7 +22,7 @@ import type {
 import { apiFetch } from '../utils/api.ts';
 import { toBengaliDigits } from '../utils/challan.ts';
 import { triggerPrint } from '../utils/nativeExport.ts';
-import { downloadNikoshPdf, warmPdfExporter } from '../utils/pdfExport.ts';
+import { downloadNikoshPdf } from '../utils/pdfExport.ts';
 import {
   applyReportTemplatePlaceholders,
   computeVerificationReportStats,
@@ -158,10 +158,6 @@ export function TemplatesView({
   useEffect(() => {
     void loadSavedReports();
   }, []);
-
-  useEffect(() => {
-    void warmPdfExporter(orientation);
-  }, [orientation]);
 
   useEffect(() => {
     if (!selectedId && filteredTemplates.length > 0) {
@@ -424,7 +420,6 @@ export function TemplatesView({
   }
 
   async function downloadPdf() {
-    if (pdfLoading) return;
     const el = printAreaRef.current;
     const docTitle =
       activeSavedReport?.templateTitle || activeTemplate?.title || 'Report';
@@ -1067,6 +1062,7 @@ export function TemplatesView({
     </div>
   );
 }
+
 
 
 

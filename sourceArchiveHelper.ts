@@ -159,9 +159,71 @@ export function createZipArchive(
   return Buffer.concat([...localParts, centralDir, eocd]);
 }
 
-export function buildSourceZipBuffer(rootDir: string): Buffer {
-  const allFiles = collectExportableSourceFiles(rootDir);
-  const entries = allFiles.map((relPath) => ({
+export type SourcePartKey = 'all' | 'part1' | 'part2';
+
+export interface SplitSourceParts {
+  all: string[];
+  part1: string[];
+  part2: string[];
+  part1Bytes: number;
+  part2Bytes: number;
+  totalBytes: number;
+}
+
+export function splitSourceFilesIntoTwoParts(
+  rootDir: string
+): SplitSourceParts {
+  const all = collectExportableSourceFiles(rootDir);
+  const sizes = all.map((relPath) => {
+    try {
+      return fs.statSync(path.join(rootDir, relPath)).size;
+    } catch {
+      return 0;
+    }
+  });
+  const totalBytes = sizes.reduce((sum, s) => sum + s, 0);
+  const halfBytes = totalBytes / 2;
+
+  const part1: string[] = [];
+  const part2: string[] = [];
+  let part1Bytes = 0;
+  let part2Bytes = 0;
+
+  all.forEach((relPath, idx) => {
+    const size = sizes[idx];
+    const shouldGoPart1 =
+      part1.length === 0 || (part1Bytes < halfBytes && idx < all.length - 1);
+    if (shouldGoPart1) {
+      part1.push(relPath);
+      part1Bytes += size;
+    } else {
+      part2.push(relPath);
+      part2Bytes += size;
+    }
+  });
+
+  return {
+    all,
+    part1,
+    part2,
+    part1Bytes,
+    part2Bytes,
+    totalBytes,
+  };
+}
+
+export function buildSourceZipBuffer(
+  rootDir: string,
+  part: SourcePartKey = 'all'
+): Buffer {
+  const split = splitSourceFilesIntoTwoParts(rootDir);
+  const selected =
+    part === 'part1'
+      ? split.part1
+      : part === 'part2'
+        ? split.part2
+        : split.all;
+  const entries = selected.map((relPath) => ({
     name: relPath,
     data: fs.readFileSync(path.join(rootDir, relPath)),
   }));
@@ -210,64 +272,3 @@ export function buildSourceBundleText(rootDir: string): string {
   return parts.join('\n');
 }
 
-export type GithubPushMode =
-  | 'direct-source'
-  | 'web-source-only'
-  | 'zip-and-workflow'
-  | 'source-and-zip';
-
-export async function collectGitHubPushEntries(
-  rootDir: string,
-  options: { pushMode?: GithubPushMode; appUrl?: string } = {}
-): Promise<Array<{ path: string; data: Buffer }>> {
-  const mode: GithubPushMode = options.pushMode || 'direct-source';
-  const { GITHUB_EXTRACT_WORKFLOW_YAML, buildGithubApkWorkflowYaml } =
-    await import('./src/utils/githubWorkflows.ts');
-  const apkYaml = buildGithubApkWorkflowYaml(options.appUrl);
-
-  const entries: Array<{ path: string; data: Buffer }> = [];
-
-  if (mode === 'zip-and-workflow') {
-    entries.push(
-      {
-        path: 'Challan_Portal_GitHub_Source.zip',
-        data: buildSourceZipBuffer(rootDir),
-      },
-      {
-        path: '.github/workflows/extract-zip.yml',
-        data: Buffer.from(GITHUB_EXTRACT_WORKFLOW_YAML, 'utf8'),
-      },
-      {
-        path: '.github/workflows/build-apk.yml',
-        data: Buffer.from(apkYaml, 'utf8'),
-      }
-    );
-    return entries;
-  }
-
-  const allFiles = collectExportableSourceFiles(rootDir);
-  for (const relPath of allFiles) {
-    entries.push({
-      path: relPath.replace(/\\/g, '/'),
-      data: fs.readFileSync(path.join(rootDir, relPath)),
-    });
-  }
-
-  if (mode === 'web-source-only') {
-    return entries;
-  }
-
-  if (mode === 'source-and-zip') {
-    entries.push({
-      path: 'Challan_Portal_GitHub_Source.zip',
-      data: buildSourceZipBuffer(rootDir),
-    });
-  }
-
-  entries.push({
-    path: '.github/workflows/build-apk.yml',
-    data: Buffer.from(apkYaml, 'utf8'),
-  });
-
-  return entries;
-}

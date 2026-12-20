@@ -111,7 +111,7 @@ function getSeedUsers(): LocalStoredUser[] {
       id: 'usr-admin-1',
       userId: 'admin',
       name: 'উপজেলা খাদ্য নিয়ন্ত্রক (সুপার এডমিন)',
-      email: 'foodchannelregister@gmail.com',
+      email: 'ucfstock@gmail.com',
       role: 'admin',
       permissions: { ...FULL_ADMIN_PERMISSIONS },
       active: true,
@@ -1502,22 +1502,32 @@ export async function handleLocalApiRequest(
       const url = String(body.url || '').trim();
       const action = String(body.action || 'syncAll').trim();
       const payload = body.payload ?? {};
+      let parsedGasUrl: URL;
+      try {
+        parsedGasUrl = new URL(url);
+      } catch {
+        throw new Error(
+          'সঠিক Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec) দিন।'
+        );
+      }
       if (
-        !url.startsWith('https://script.google.com/') &&
-        !url.startsWith('https://script.googleusercontent.com/')
+        parsedGasUrl.protocol !== 'https:' ||
+        (parsedGasUrl.hostname !== 'script.google.com' &&
+          parsedGasUrl.hostname !== 'script.googleusercontent.com')
       ) {
         throw new Error(
           'সঠিক Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec) দিন।'
         );
       }
-      if (/\/dev(\?|$)/i.test(url)) {
+      if (/\/dev(\?|$)/i.test(parsedGasUrl.pathname)) {
         throw new Error(
           'আপনি টেস্ট (/dev) লিংক দিয়েছেন। Deploy > New deployment > Web app থেকে পাওয়া .../exec লিংকটি বসান।'
         );
       }
       if (
-        url.includes('script.google.com') &&
-        (!url.includes('/macros/s/') || /\/edit(\?|$|#)/i.test(url))
+        parsedGasUrl.hostname === 'script.google.com' &&
+        (!parsedGasUrl.pathname.includes('/macros/s/') ||
+          /\/edit(\?|$|#)/i.test(parsedGasUrl.pathname))
       ) {
         throw new Error(
           'এটি এডিটর/হোম লিংক — Web App URL নয়। Deploy > Web app থেকে পাওয়া https://script.google.com/macros/s/.../exec লিংকটি বসান।'
@@ -3526,19 +3536,9 @@ export async function handleLocalApiRequest(
     return jsonResponse({ success: true, localOnly: true });
   }
 
-  if (pathname.startsWith('/api/github/')) {
-    return jsonResponse(
-      {
-        success: false,
-        message:
-          'GitHub-এ কোড পুশ ও APK বিল্ড চালাতে সক্রিয় সার্ভার সংযোগ (সার্ভার URL) প্রয়োজন।',
-      },
-      400
-    );
-  }
-
   return jsonResponse({ success: false, message: 'রুট পাওয়া যায়নি।' }, 404);
 }
+
 
 
 

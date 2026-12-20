@@ -570,3 +570,4 @@ export const VERIFICATION_TEMPLATE_TOKENS = [
   '{{ওএমএস_জমাকৃত}}',
   '{{ওএমএস_টাকা}}',
 ];
+

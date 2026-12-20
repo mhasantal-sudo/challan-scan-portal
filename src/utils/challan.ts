@@ -227,7 +227,7 @@ export const DEFAULT_KHATS: KhatConfig[] = [
 export const DEFAULT_SETTINGS: AppSettings = {
   officeTitle: 'উজিরপুর, বরিশাল',
   officeSubtitle: 'উপজেলা খাদ্য নিয়ন্ত্রকের কার্যালয়',
-  spreadsheetId: '1uJkb4qs5cAHb78tJA9hmKuUCz5boDcSwKJ0X4dcmO4Q',
+  spreadsheetId: '',
   challanTabName: 'Challan',
   suballocationTabName: 'Dealer_Suballocation',
   foodDealerTabName: 'Food_Dealer',
@@ -236,7 +236,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   separateVatTabName: 'License_VAT_Log',
   syncMethod: 'both',
   gasWebAppUrl: '',
-  allowedEmails: ['foodchannelregister@gmail.com'],
+  allowedEmails: ['ucfstock@gmail.com'],
   lockEnabled: false,
   hideDealerIds: true,
   dashboardPageSize: 15,
@@ -1562,4 +1562,5 @@ export function countChallanBreakdown(
     totalChallans: mainCount + taxCount + vatCount,
   };
 }
+
 

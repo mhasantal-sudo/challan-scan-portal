@@ -6,6 +6,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  limit,
   query,
   serverTimestamp,
   setDoc,
@@ -448,7 +449,8 @@ export async function syncWithFirestore(
   try {
     const q = query(
       collection(db, 'users', uid, 'challans'),
-      where('ownerId', '==', uid)
+      where('ownerId', '==', uid),
+      limit(5000)
     );
     snap = await getDocs(q);
   } catch (error) {
@@ -560,4 +562,5 @@ export async function syncWithFirestore(
     syncedRecordIds: Array.from(cloudByRecordId.keys()),
   };
 }
+
 
