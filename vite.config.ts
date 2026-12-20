@@ -22,7 +22,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const rootDir = path.resolve(__dirname);
+          const rootDir = path.resolve(import.meta.dirname);
           const distDir = path.resolve(rootDir, 'dist');
           const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
@@ -51,7 +51,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

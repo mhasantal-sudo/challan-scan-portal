@@ -5979,7 +5979,7 @@ async function startServer() {
           );
         }
 
-        const dispatchRes = await githubApiRequest<{ message?: string }>(
+        let dispatchRes = await githubApiRequest<{ message?: string }>(
           `${repoApiBase}/actions/workflows/build-apk.yml/dispatches`,
           token,
           {
@@ -5987,6 +5987,19 @@ async function startServer() {
             body: { ref: branch },
           }
         );
+
+        // GitHub sometimes takes a few seconds to index a freshly pushed workflow file
+        for (let attempt = 0; attempt < 3 && dispatchRes.status === 404; attempt++) {
+          await new Promise((r) => setTimeout(r, 2500));
+          dispatchRes = await githubApiRequest<{ message?: string }>(
+            `${repoApiBase}/actions/workflows/build-apk.yml/dispatches`,
+            token,
+            {
+              method: 'POST',
+              body: { ref: branch },
+            }
+          );
+        }
 
         if (!dispatchRes.ok) {
           const baseErr =
@@ -6143,6 +6156,50 @@ async function startServer() {
           }
         }
 
+        let failedStep = '';
+        let errorAnnotations: string[] = [];
+
+        if (latest.status === 'completed' && latest.conclusion !== 'success') {
+          const jobsRes = await githubApiRequest<{
+            jobs?: Array<{
+              id: number;
+              name?: string;
+              conclusion?: string | null;
+              steps?: Array<{
+                name?: string;
+                conclusion?: string | null;
+              }>;
+            }>;
+          }>(`${repoApiBase}/actions/runs/${latest.id}/jobs`, token);
+
+          if (jobsRes.ok && Array.isArray(jobsRes.data?.jobs)) {
+            const badJob =
+              jobsRes.data.jobs.find((j) => j.conclusion === 'failure') ||
+              jobsRes.data.jobs[0];
+            if (badJob) {
+              const badStep = badJob.steps?.find(
+                (s) => s.conclusion === 'failure'
+              );
+              failedStep = badStep?.name || badJob.name || '';
+              if (badJob.id) {
+                const annRes = await githubApiRequest<
+                  Array<{ annotation_level?: string; message?: string }>
+                >(
+                  `${repoApiBase}/check-runs/${badJob.id}/annotations`,
+                  token
+                );
+                if (annRes.ok && Array.isArray(annRes.data)) {
+                  errorAnnotations = annRes.data
+                    .filter((a) => a.message)
+                    .slice(0, 4)
+                    .map((a) => String(a.message || '').trim())
+                    .filter(Boolean);
+                }
+              }
+            }
+          }
+        }
+
         res.json({
           success: true,
           hasRun: true,
@@ -6156,6 +6213,8 @@ async function startServer() {
             updatedAt: String(latest.updated_at || ''),
             branch: String(latest.head_branch || ''),
             title: String(latest.display_title || 'Build Android APK'),
+            failedStep,
+            errorAnnotations,
           },
           artifact,
         });

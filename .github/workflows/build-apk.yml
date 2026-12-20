@@ -21,29 +21,58 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install & Build Web Assets
+      - name: Install Web Dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build Web Assets
         env:
           VITE_API_BASE_URL: ${{ vars.APP_URL || '' }}
-        run: |
-          npm install --legacy-peer-deps
-          npm run build
+        run: npm run build
 
-      - name: Setup Capacitor Android & Build APK
+      - name: Configure Capacitor JSON
+        run: |
+          rm -f capacitor.config.ts
+          cat <<'EOF' > capacitor.config.json
+          {
+            "appId": "com.foodoffice.challanscan",
+            "appName": "Challan Scan",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+
+      - name: Install Capacitor 7 & Add Android
         env:
           CI: 'true'
         run: |
-          npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share
-          if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
-            npx cap init "Challan Scan" "com.foodoffice.challanscan" --web-dir=dist
-          fi
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
           if [ ! -d android ]; then
             npx cap add android
           fi
           npx cap sync android
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <application|' "$MANIFEST"
-          fi
+
+      - name: Patch AndroidManifest & MainActivity
+        run: |
+          python3 - <<'PY'
+          import os
+          manifest = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest):
+              with open(manifest, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              perms = []
+              if "android.permission.CAMERA" not in xml:
+                  perms.append('    <uses-permission android:name="android.permission.CAMERA" />')
+              if "android.permission.WRITE_EXTERNAL_STORAGE" not in xml:
+                  perms.append('    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />')
+              if "android.permission.INTERNET" not in xml:
+                  perms.append('    <uses-permission android:name="android.permission.INTERNET" />')
+              if perms and "<application" in xml:
+                  xml = xml.replace("<application", "\n".join(perms) + "\n    <application", 1)
+                  with open(manifest, "w", encoding="utf-8") as f:
+                      f.write(xml)
+          PY
           MAIN_ACT="android/app/src/main/java/com/foodoffice/challanscan/MainActivity.java"
           mkdir -p "$(dirname "$MAIN_ACT")"
           cat <<'EOF' > "$MAIN_ACT"
@@ -258,9 +287,15 @@ jobs:
               }
           }
           EOF
-          cd android
+
+      - name: Build Debug APK with Gradle
+        working-directory: android
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

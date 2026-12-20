@@ -66,6 +66,8 @@ interface ApkRunStatus {
   updatedAt: string;
   branch: string;
   title: string;
+  failedStep?: string;
+  errorAnnotations?: string[];
 }
 
 interface ApkArtifactInfo {
@@ -107,7 +109,8 @@ function formatRunStatusText(run: ApkRunStatus | null, artifact: ApkArtifactInfo
     if (run.conclusion === 'cancelled') {
       return `বিল্ড #${toBengaliDigits(run.runNumber)} বাতিল হয়েছে।`;
     }
-    return `বিল্ড #${toBengaliDigits(run.runNumber)} ব্যর্থ হয়েছে (${run.conclusion || 'failure'})।`;
+    const stepSuffix = run.failedStep ? ` — ব্যর্থ ধাপ: ${run.failedStep}` : '';
+    return `বিল্ড #${toBengaliDigits(run.runNumber)} ব্যর্থ হয়েছে (${run.conclusion || 'failure'})${stepSuffix}`;
   }
   return `বিল্ড স্ট্যাটাস: ${run.status}`;
 }
@@ -1175,6 +1178,30 @@ export default function GitHubPushCard({
               )}
               সরাসরি Android APK ডাউনলোড করুন ({formatSize(apkArtifact.sizeInBytes)})
             </button>
+          )}
+
+          {runIsFailed &&
+            apkRun?.errorAnnotations &&
+            apkRun.errorAnnotations.length > 0 && (
+              <div className="rounded-lg border border-red-200 bg-white/80 p-2 font-mono text-[10px] text-red-800 space-y-1 break-words">
+                {apkRun.errorAnnotations.map((line, i) => (
+                  <div key={i}>• {line}</div>
+                ))}
+              </div>
+            )}
+
+          {runIsFailed && apkRun?.htmlUrl && (
+            <div className="pl-6">
+              <a
+                href={apkRun.htmlUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline hover:text-red-700"
+              >
+                বিস্তারিত ত্রুটি লগ দেখুন
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
           )}
         </div>
       )}
